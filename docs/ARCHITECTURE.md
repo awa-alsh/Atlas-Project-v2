@@ -36,7 +36,7 @@ Both read the same candles, export the same kind of candidate, go through the sa
 
 **Engine A, mathematical and statistical.** Built: the signal library (`dsl.py`, `structure.py`: 21 directional building blocks and 6 filters), the written and sampled ideas, the idea screen; and, in a first form (V2.0.16), the hypothesis workflow, the relationship test, the expression language and research memory, in `atlas/research_engine/`. Stopped: the form-filling loop of V1.5.7 (`autoscreen.py`). Not built: symbolic regression or genetic search over expressions, dedicated H4 and daily models.
 
-**Engine B, machine learning.** Built (V2.0.18): `families.py`, `trainer.py` and `bundles.py` in `atlas/research_engine/`. `atlas research learn` trains nine model families (a linear model, XGBoost, LightGBM, CatBoost, a residual network, temporal convolutions, GRU, LSTM, a transformer) and their ensemble for three objectives (move, direction, the outcome of a fixed exit), comparing written settings inside each training window. It runs on Colab or here and writes a bundle; the research engine takes the bundle in from `research/ml_inbox/`, counts every setting and model, and judges each model's signal like any other hypothesis. Section 12 has the path. Also built, the first branch (V2.0.17): `atlas/research_engine/learning.py` trains a ridge regression and gradient-boosted trees walk-forward on 25 fixed features to predict the move over the hold, with the label and the features held inside the 1st and 99th percentile of each step's training rows, and the predictions go through the same relationship test and screen as any expression. Legacy: `ml_research/predictor.py` (four fixed labels) and the Colab baseline runner; the new branch reuses its walk-forward split and its purging. Not built: calibrated probabilities and quantiles, abstention beyond the threshold, a model that accepts or rejects Engine A's signals, the command that retrains a bundle's model here.
+**Engine B, machine learning.** Built (V2.0.18): `families.py`, `trainer.py` and `bundles.py` in `atlas/research_engine/`. `atlas research learn` trains nine model families (a linear model, XGBoost, LightGBM, CatBoost, a residual network, temporal convolutions, GRU, LSTM, a transformer) and their ensemble for three objectives (move, direction, the outcome of a fixed exit), comparing written settings inside each training window. It runs on Colab or here and writes a bundle; the research engine takes the bundle in from `research/ml_inbox/`, counts every setting and model, and judges each model's signal like any other hypothesis. Section 12 has the path. Also built, the first branch (V2.0.17): `atlas/research_engine/learning.py` trains a ridge regression and gradient-boosted trees walk-forward on 25 fixed features to predict the move over the hold, with the label and the features held inside the 1st and 99th percentile of each step's training rows, and the predictions go through the same relationship test and screen as any expression. Also built (V2.0.20): `decisions.py` puts those two fixed models to one question, hourly bars held eight hours, the way a script would trade them: fitted again every January, a score that is the forecast in pips over the spread quoted at the bar plus slippage, and a decision only on bars that close from 06:00 to 12:59 UTC. Both models missed the promotion rule, and the question is closed. Legacy: `ml_research/predictor.py` (four fixed labels) and the Colab baseline runner; the new branch reuses its walk-forward split and its purging. Not built: calibrated probabilities and quantiles, abstention beyond the threshold, a model that accepts or rejects Engine A's signals, the command that retrains a bundle's model here.
 
 ## 3. The research pipeline (built, first form: `atlas/research_engine/engine.py`)
 
@@ -49,7 +49,7 @@ A strategy is built only after a relationship has been shown to exist and to be 
 | Promotion rule: 30 signals in each period, positive after costs in each, pooled t of 2 | `relationships.verdict` |
 | Research memory | `memory.py` |
 | Sources: a written catalog of 83 claims, the language model, a sampler | `hypotheses.py` |
-| Trained models as a source of signals | `learning.py` (two fixed models), `families.py` and `trainer.py` (the engine of V2.0.18), `bundles.py` (taking a run in) |
+| Trained models as a source of signals | `learning.py` (two fixed models), `families.py` and `trainer.py` (the engine of V2.0.18), `bundles.py` (taking a run in), `decisions.py` (a yearly refit and the forecast against the cost, V2.0.20) |
 | The loop, the report, the status file | `engine.py`, `atlas research discover` |
 
 As built, a promoted relationship becomes two strategy variants (a wide stop with a 3:1 target and a tight stop with a 2:1 target, sized to the hold), each through the idea screen. The stages as designed:
@@ -113,6 +113,7 @@ No generated code runs today: an expression is parsed into a whitelisted tree an
 - Discovery loaders list only year folders up to 2023. `atlas/validation/scoring.py` alone opens later files and logs each opening to `research/validation/access_log.jsonl`.
 - `data/financing/`: OANDA's published rates for the last year (`oanda_published/`), central-bank overnight rates (`central_bank/`), and the rebuilt schedule (`rebuilt/financing_schedule.csv`). Discovery parses schedule rows up to 31 December 2023.
 - M1 is read as bid lows and ask highs for stop verification and for nothing else.
+- Three reads from the practice host and no other (`atlas/data/oanda.py`, V2.0.21 and V2.0.22): the ids of the token's accounts, an account's current quote, and whether a position book snapshot exists at a time before 2024. `scripts/log_quote_spreads.py` keeps the spread of a quote and no price. `scripts/probe_position_book.py` keeps yes or no. The client has no order, trade or position endpoint.
 
 ## 9. Where results live
 
@@ -124,7 +125,7 @@ No generated code runs today: an expression is parsed into a whitelisted tree an
 | `research/discovery/*.sqlite` | Ledgers of the stopped search, V1.2 to V1.5 |
 | `research/validation/` | Validation scores and the access log |
 | `research/models/` | Predictions and reports of the legacy model |
-| `research/audit/` | Cost audits |
+| `research/audit/` | Cost audits; `quotes/`, the log of the spread the practice account is quoted (V2.0.21); `position_book_history.json`, how far back OANDA's position book goes (V2.0.22) |
 | `research/memory/` | Research memory, the expression registry, stored predictions |
 | `research/engine/` | The research engine's report (`REPORT.md`), status, logs and stop files |
 | `research/ml_inbox/` | Bundles of training runs, copied here by the owner; the research engine takes each model in and counts it |
@@ -146,11 +147,11 @@ No generated code runs today: an expression is parsed into a whitelisted tree an
 | 2 | Architecture, spec V2.0, three rule changes, accounting, protected list | Done, `docs/milestones/upgrade_phase2_architecture.md` |
 | 3 | Hypothesis workflow, relationship tests, expression language, research memory | First form built and running, `docs/milestones/upgrade_phase3_engine.md`. Not built: symbolic or genetic search, the stopped search's ledgers in memory |
 | 4 | Dedicated H1, H4 and daily research; holds to ten days | Holds to ten days, wider stops, a 16-day tail, multi-day claims in the catalog. Not built: dedicated models |
-| 5 | Machine learning engine | Built for Colab or this computer (V2.0.18): nine families and an ensemble, three objectives, searches, bundles. Not built: calibration, quantiles, a filter on Engine A's signals |
+| 5 | Machine learning engine | Built for Colab or this computer (V2.0.18): nine families and an ensemble, three objectives, searches, bundles. The first full run, 210 models, is taken in: none promoted. One question put again as a script would trade it (V2.0.20): missed. Not built: calibration, quantiles, a filter on Engine A's signals |
 | 6 | Research scheduler, both engines | One loop in a fixed rotation. Not built: allocation by evidence |
 | 7 | Qualification, unchanged rules | |
 | 8 | Portfolio, only if something qualifies | |
-| 9 | Practice execution: not built or run without the owner's authorization | |
+| 9 | Practice execution: not built or run without the owner's authorization | No order code exists. A read-only log of the practice account's quoted spread runs for four weeks from 9 December 2026 (V2.0.21) |
 
 ## 12. A training run, from Colab to the count (built, V2.0.18)
 

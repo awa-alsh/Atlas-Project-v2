@@ -32,6 +32,7 @@ import traceback
 from datetime import datetime, timezone
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from atlas.atlas_core.accounting import record_experiment, research_count
@@ -40,6 +41,7 @@ from atlas.local_research.evaluate import DiscoveryContext, make_candidate
 from atlas.local_research.screen import DEFAULT_DIR as SCREEN_DIR
 from atlas.local_research.screen import SCREEN_FOLDS, luck_hurdle, screen_and_record
 from atlas.research_engine import bundles
+from atlas.research_engine import decisions
 from atlas.research_engine import hypotheses as sources
 from atlas.research_engine import learning
 from atlas.research_engine.expressions import parse, signal, skeleton, use_registry
@@ -66,7 +68,8 @@ SAMPLE_EVERY = 4
 # raises the hurdle for everything else: the pace is deliberate.
 MIN_SECONDS_PER_TURN = 6.0
 MODEL_PATIENCE = 3
-# Once the catalog is done, one turn in this many trains a model, until the plan of `learning.PLAN` is finished.
+# Once the catalog is done, one turn in this many trains a model, until the plan of `learning.PLAN` and then that of
+# `decisions.PLAN` (V2.0.20) are finished.
 ML_EVERY = 5
 # The exit of the strategies built on a promoted relationship, by hold in minutes: (wide stop, tight stop) in pips.
 # The wide stop is about two and a half times the average move over that hold, so that the trade is the
@@ -239,6 +242,49 @@ class Engine:
         self.counts["ml"] += 1
         return self._judge_model(identity, source=f"ml_{kind}", statement=statement, rationale=rationale, key=key, timeframe=timeframe, hold=hold,
                                  label=f"{kind} model, {count} features", information=information, extra={"trees": {step["period"]: step.get("trees") for step in steps}})
+
+    def learn_decision(self, kind: str, timeframe: str, hold: int, base: pd.DataFrame, label_tape: MoveTape, *, device: str = "cuda", train_start=None) -> dict | None:
+        """Train one model with a refit every January and judge the decision a script would make with it (V2.0.20).
+
+        The model, its label, features and settings are those of `learn`. What differs is written in `decisions.py`: one fit for each
+        calendar year, and a score that is the forecast in pips over the cost quoted at the bar, on bars that close in the decision
+        hours only. That score is stored like any model's and its signal is judged by `_judge_model`, unchanged.
+        Two experiments are counted: training the model, and testing its signal. None when this model is already in memory.
+        """
+        claim = decisions.definition(kind, timeframe, hold, self.context.folds)
+        if self.memory.knows(claim):
+            self.counts["skipped_known"] += 1
+            return None
+        count = len(learning.FEATURE_SET)
+        hours = f"{decisions.FIRST_HOUR:02d}:00 to {decisions.LAST_HOUR:02d}:59 UTC"
+        statement = (f"A {kind} model on {count} features, fitted again every January, forecasts the move of the next {hold} minutes on {timeframe} bars. On bars that close from {hours} "
+                     f"it is traded only where that forecast, in pips, is at least the spread quoted at the bar plus {decisions.SLIPPAGE_PIPS:g}.")
+        rationale = ("The trained models' average signal moved about as far as a round trip costs, at every hour of the day and with a model up to six years old. A script would act only "
+                     "where its forecast covers the cost it can see, in the hours when that cost is smallest and the position is closed before the rollover, with a model at most a year old.")
+        identity = self.memory.add_hypothesis(source=f"ml_{kind}", statement=statement, rationale=rationale, definition=claim, category=sources.category(hold),
+                                              skeleton=f"decision:{kind}|{timeframe}", timeframe=timeframe, hold_minutes=hold)
+        started = time.perf_counter()
+        features = learning.feature_table(base)
+        labels = learning.move_labels(base, label_tape, hold)
+        inside = np.zeros(len(base), dtype=bool)
+        for _, start, end in self.periods:
+            inside |= (labels["decision_ns"] >= start) & (labels["decision_ns"] <= end)
+        forecast, steps = decisions.forecast_walk(kind, features, labels, decisions.yearly_refits(self.context.folds), device=device, train_start=train_start, inside=inside)
+        score = decisions.scores(base, forecast)
+        self.seconds["training"] += time.perf_counter() - started
+        information = decisions.information(forecast, score, labels["target"], labels["decision_ns"], self.periods)
+        trained, _ = record_experiment(self.screen_dir, "model_selection", claim, engine="ml", hypothesis=identity, result={"information": information})
+        key = self.predictions.save(claim, features["close_time"], score)
+        with np.errstate(invalid="ignore"):
+            above = int((np.abs(score) >= 1.0).sum())
+        self.memory.add_finding(identity, "training", {"model_id": key, "steps": steps, "bars_forecast": int(np.isfinite(forecast).sum()), "bars_with_a_score": int(np.isfinite(score).sum()),
+                                                       "bars_where_the_forecast_covers_the_cost": above}, experiment_id=trained)
+        if self._models is not None:
+            self._models[key] = claim
+        self.counts["ml"] += 1
+        return self._judge_model(identity, source=f"ml_{kind}", statement=statement, rationale=rationale, key=key, timeframe=timeframe, hold=hold,
+                                 label=f"{kind} model refit yearly, forecast against cost, {decisions.FIRST_HOUR:02d}:00-{decisions.LAST_HOUR:02d}:59 UTC", information=information,
+                                 extra={"objective": "move", "decision": "forecast_against_cost", "refits": len(steps), "trees": {step["step"]: step.get("trees") for step in steps}})
 
     def _judge_model(self, identity: str, *, source: str, statement: str, rationale: str, key: int, timeframe: str, hold: int, label: str, information: dict, extra: dict | None = None) -> dict:
         """Test the signal of a model whose out-of-sample predictions are stored, count the test, and build a strategy only if the relationship pays.
@@ -473,12 +519,18 @@ class Engine:
                     return f"{len(definition['members'])} models averaged"
                 if definition.get("kind") == "searched_walk_forward_model":
                     return f"{len(definition['search']['settings'])} settings compared"
+                if definition.get("kind") == decisions.KIND:
+                    return "fixed settings, refit every January, forecast against cost"
                 return "fixed settings" if definition.get("limits") else "fixed settings, first version without limits on outliers"
 
             lines += ["Walk-forward: every month a model is judged on is one it had not trained on. Prediction against outcome is the rank correlation between the two; near zero means the model found nothing.",
                       "",
                       "Objective: `move` is the size of the move over the hold, `direction` whether it is up, `outcome` the buy result less the sell result of one fixed exit. "
                       "Where settings were compared, the comparison was made inside each training window and every setting is counted in N.",
+                      "",
+                      f"'Refit every January, forecast against cost' (V2.0.20): the model is fitted again for each calendar year, and it is traded only on bars that close from "
+                      f"{decisions.FIRST_HOUR:02d}:00 to {decisions.LAST_HOUR:02d}:59 UTC where its forecast in pips is at least the spread quoted at the bar plus {decisions.SLIPPAGE_PIPS:g}. "
+                      "Its rank correlation is measured on those bars only.",
                       "",
                       "The models marked 'first version without limits on outliers' were trained before the label and the features were held inside the 1st and 99th percentile of the training rows. "
                       "The ridge models on hourly bars among them were fitted to a few bars with almost no range and say nothing; every model was trained again with the limits.",
@@ -594,9 +646,13 @@ def run_engine(parquet_root: Path | None, *, screen_dir: Path = SCREEN_DIR, memo
     deadline = None if minutes is None else time.monotonic() + float(minutes) * 60
     queue = [entry for entry in _interleave(sources.catalog()) if not engine.memory.knows(sources.definition(entry))]
     # Models to train, one every ML_EVERY turns once the catalog is done: each timeframe and hold of the plan, the simple model before the complex one.
+    # After them the decision models of V2.0.20, in the same order.
     training = [] if history is None or not use_ml else [
-        (kind, timeframe, hold) for timeframe, hold in learning.PLAN for kind in learning.MODELS
+        ("model", kind, timeframe, hold) for timeframe, hold in learning.PLAN for kind in learning.MODELS
         if timeframe in context.signals and not engine.memory.knows(learning.model_definition(kind, timeframe, hold, context.folds))
+    ] + [
+        ("decision", kind, timeframe, hold) for timeframe, hold in decisions.PLAN for kind in learning.MODELS
+        if timeframe in context.signals and not engine.memory.knows(decisions.definition(kind, timeframe, hold, context.folds))
     ]
     say(f"{len(queue)} catalog hypotheses to test, {len(training)} models to train; N is {research_count(engine.screen_dir):,}; language model {'on' if transport is not None else 'off'}")
     arrivals = None
@@ -636,13 +692,14 @@ def run_engine(parquet_root: Path | None, *, screen_dir: Path = SCREEN_DIR, memo
             continue
         began = time.monotonic()
         if training and not queue and turn % ML_EVERY == 0:
-            kind, timeframe, hold = training.pop(0)
+            form, kind, timeframe, hold = training.pop(0)
             try:
                 base, label_tape = history(timeframe)
-                engine.learn(kind, timeframe, hold, base, label_tape, device=device, train_start=train_start)
+                train = engine.learn_decision if form == "decision" else engine.learn
+                train(kind, timeframe, hold, base, label_tape, device=device, train_start=train_start)
             except Exception:
                 engine.counts["errors"] += 1
-                say(f"turn {turn}: training the {kind} model for {timeframe} {hold}m failed:")
+                say(f"turn {turn}: training the {kind} {'decision model' if form == 'decision' else 'model'} for {timeframe} {hold}m failed:")
                 traceback.print_exc()
             turn += 1
             engine.write_report(turn)

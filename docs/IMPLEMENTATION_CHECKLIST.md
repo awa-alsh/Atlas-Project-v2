@@ -8,10 +8,10 @@ Acceptance command:
 .\.venv\Scripts\python.exe -m pytest tests -v --tb=line
 ```
 
-Result on this machine on 9 December 2026, 18:56 UTC (Python 3.11.9, Windows, pytest 9.2.0):
+Result on this machine on 9 December 2026, 21:28 UTC (Python 3.11.9, Windows, pytest 9.2.0):
 
 ```text
-220 passed in 68.67s
+232 passed in 88.48s
 ```
 
 Log: `docs/milestones/pytest_v2_0.txt`. Earlier logs: `pytest_v1_1.txt` (26 passed, V1.1), `pytest_v1_3.txt` (54 passed, part-way through V1.3), `pytest_v1_4.txt` and `pytest_v1_5.txt` (155 passed, V1.5). CUDA: not installed (`torch 2.15.0+cpu`).
@@ -209,11 +209,17 @@ The spec is V2.0 from Phase 2. The map of what exists and what is planned is `do
   - [x] Taking a bundle in: checks, the count of every setting and model, the same judgement as a model trained here (`bundles.py`, `Engine.adopt`, `research/ml_inbox/`)
   - [x] Colab: `scripts/pack_colab.py` and the notebook, run from packed code
   - [x] Support-pair ablation as an option (`--feature-sets all,own`)
-  - [ ] A run on Colab itself. Built and tested here, on the processor and under Colab's older pandas; not yet run on a Colab graphics card
+  - [x] A run on Colab itself: 9 December 2026, a Tesla T4, 45 minutes, 189 models and 21 ensembles, 861 settings. Taken in as `research/ml_inbox/colab_t4_20261209`: 1,176 experiments counted, N 6,760, hurdle 4.20, none promoted
   - [ ] Calibrated probabilities, quantiles, abstention beyond the threshold
   - [ ] A model that accepts or rejects Engine A's signals
   - [ ] The retraining check for a bundle's model that passes the screen, as a command
   - [ ] torch with CUDA on this computer
+- [x] The review of that run and the three experiments the owner approved on it (9 December 2026, spec V2.0.20 to V2.0.22). Record: `docs/milestones/review_three_experiments.md`
+  - [x] V2.0.20 the decision a script would make: the two fixed models on hourly bars held eight hours, a refit every January, the forecast in pips against the spread at the bar plus 0.2, bars that close from 06:00 to 12:59 UTC (`atlas/research_engine/decisions.py`, `Engine.learn_decision`, `tests/test_v20_decisions.py`). Run by the engine: both models miss the promotion rule (+1.45 and +1.48 pips after costs over all years, t 1.47 and 1.13, negative in 2017 to 2020). Closed
+  - [x] V2.0.21 the spread the practice account is quoted: `scripts/log_quote_spreads.py`, `scripts/overnight_watchdog.ps1 -Mode quotes`, read-only, the practice host only, the spread and no price. Running; first line at the 22:00 UTC close of 9 December 2026
+  - [ ] V2.0.21 read after four weeks (6 January 2027): `scripts/log_quote_spreads.py --report`. A change to what a trade costs is the owner's, by a spec version
+  - [x] V2.0.22 client positioning: the gate. `scripts/probe_position_book.py`: OANDA's position book begins on 18 January 2017; the first period of the screen has none. Closed; nothing downloaded
+  - [ ] Whether the owner's live account is quoted what the practice account is. Only the owner can find out
 - [x] Phase 6, in part: one loop runs the catalog, the language model, the sampler and the trained models in a fixed rotation, restartable and counted
   - [ ] Evidence-driven allocation of effort, recorded with its reasons
 - [ ] Phase 5, machine learning engine

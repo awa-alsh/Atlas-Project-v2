@@ -142,11 +142,11 @@ The loop is stopped by stop files in `research/screen`. It is kept as the baseli
 2. Architecture, this version, the three rule changes, the count and the protected list. Done: `docs/milestones/upgrade_phase2_architecture.md`.
 3. The hypothesis workflow, the relationship tests, the expression language, research memory. Built in a first form: V2.0.16.
 4. Dedicated H1, H4 and daily research. The grids and the catalog reach ten days (V2.0.16); dedicated models are not built.
-5. The machine learning engine. A first branch is built inside the research loop (V2.0.17), and the training run for Colab or this computer with nine model families, three objectives and searches (V2.0.18). Calibration, quantiles and a filter on Engine A's signals are not built.
+5. The machine learning engine. A first branch is built inside the research loop (V2.0.17), and the training run for Colab or this computer with nine model families, three objectives and searches (V2.0.18). One question of that run is put again as the decision a script would make: a refit every January, the forecast against the cost, liquid hours (V2.0.20). Calibration, quantiles and a filter on Engine A's signals are not built.
 6. The scheduler. A fixed rotation inside the research loop (V2.0.16); evidence-driven allocation is not built.
 7. Qualification, by the rules as they stand.
 8. A portfolio, only if something qualifies.
-9. Practice execution. Not built and not run without the owner's authorization. No order is placed without the owner's explicit approval.
+9. Practice execution. Not built and not run without the owner's authorization. No order is placed without the owner's explicit approval. What exists is a read-only log of the spread the practice account is quoted (V2.0.21); it has no order endpoint.
 
 Large-scale autonomous research does not start until the phase it depends on is built and the whole test suite passes.
 
@@ -213,6 +213,71 @@ Not built: calibrated probabilities, quantiles and abstention beyond the thresho
 
 ### V2.0.19 The candles for Colab, packed small (9 December 2026, 19:30 UTC) [built]
 The owner: Colab takes too long to unzip the data. Old rule (V2.0.18): the notebook copied `atlas_colab_snapshot.zip` (498 MB, 5,460 monthly files: three pairs, M5 to weekly, 2002 to 2023) from Drive, extracted all of it, then copied the pre-2024 files a second time into the cache. New rule: `scripts/pack_colab_data.py` packs, on this computer, only what `atlas research learn` reads with its plan: the H1, H4 and daily bars of the three pairs and the M5 bars of EUR_USD, the years up to 2023 that the discovery loader lists, one file a year, stored without recompression, into `dist/atlas_colab_data.zip` (89.5 MB, 220 files). The packer reads every series back through the discovery loader and refuses to finish unless the candles are identical to those of the original files; it refuses any name for M1 or for 2024 on. The notebook unpacks it straight into the cache and lists it in place; nothing is copied twice. Why: the run reads 154 MB of the 498 MB, and thousands of small files are what made the step slow. Nothing about what a run reads, trains or counts changes. A run with a `--plan` that names M15 or M30 finds no candles for it on Colab and stops with an error; packing those is a change to this rule.
+
+### V2.0.20 The decision a script would make with a trained model (9 December 2026, 21:30 UTC) [built]
+The owner, 20:56 UTC, on a review of the training run of V2.0.18: three experiments are approved, each written down before its result. They are this section, V2.0.21 and V2.0.22. None changes a rule of evaluation, a cost or a gate.
+
+What the review found. The run's bundle (`research/ml_inbox/colab_t4_20261209`: 189 models, 21 ensembles, 861 settings) was taken in at 21:01 UTC. 1,176 experiments that had not been counted were counted; N is 6,760 and the hurdle 4.20. No model was promoted. The files show four things about how the models were trained and judged that a trading script would not share:
+
+- No fit and no choice of a setting ever saw a cost. The three objectives are one: the mid-price move, its sign, and the buy result less the sell result, in which the spread and the slippage that each side pays cancel.
+- The signal is a score one typical size from its mean. That is never compared with what a round trip costs, and no other size was measured.
+- A model is fitted three times in thirteen years.
+- A signal is taken at any hour. On hourly bars held eight hours the models are in a position 62% of the time, enter from 21:00 to 23:59 UTC as often as the clock has those hours, and on 23% of trades reopen the same side at the instant the last trade closed. They pay about 2.0 pips of spread where the candles average 1.30 to 1.42 between 06:00 and 17:59 UTC.
+
+On that one question, hourly bars held eight hours, every one of the 27 single models moved the right way before costs and had a positive rank correlation in all three periods. The best four made +2.06 to +2.29 pips a signal before costs (t 3.9 to 5.4), paid 2.39 to 2.65, and lost 0.16 to 0.36.
+
+Old rule (V2.0.17, V2.0.18): a model is fitted once for each period of the screen; its signal is given where its score is one typical size from zero (V2.0.17) or from its mean on the validation months (V2.0.18); every bar may be decided on. New rule, for the models of this section and no others. Every earlier model stays what it was.
+
+- The question is hourly bars held 480 minutes (`decisions.PLAN`). It was picked from the run above, because it is the only one with a consistent move before costs. Its result carries that selection.
+- The models are the two of V2.0.17: a ridge regression with a penalty of 100, and gradient-boosted trees with the settings of V1.5.11. The label (the mid move over the hold in units of atr(14)), the 25 features and the limits on outliers are those of V2.0.17. They are trained on every hourly bar, as there. Nothing is searched.
+- A refit every January. One step for each calendar year from 2011 to 2023: fitted on every row from 2005 whose label had ended before 1 January, the trees stopping on the last twelve months of that window, and predicting that year. The three periods of the screen are still what the result is judged on.
+- The forecast against the cost. A prediction times the bar's atr(14) is a forecast in pips. The cost at the bar is its quoted spread at the close plus 0.2 pips, the slippage the relationship test charges. The score is the forecast divided by the cost. It is not centred or scaled on anything, and there is no threshold to choose.
+- Liquid hours. Only a bar that closes from 06:00 to 12:59 UTC has a score. A hold of eight hours from the last of them ends at 20:00 UTC, before the hour in which the quoted spread is widest and before the rollover, so no financing is paid. The hours are taken from the cost audit and the clock, not from a return. A definition whose hold would not be flat before 21:00 UTC is refused.
+- The signal is the family `pred` at k = 10 on that score: a buy where the forecast is at least the cost, a sell where it is at most its negative, one position at a time. With an eight-hour hold and a seven-hour window that is at most one trade a day.
+- It is judged as any model is, by `Engine._judge_model`, unchanged: the relationship test on this computer's candles and costs; promoted only with 30 signals in each period, a move after costs above zero in each, and a pooled t of 2; a model that points the wrong way is recorded as having found nothing and is not reversed; a promoted one becomes the two strategy variants of `STOPS_BY_HOLD` for 480 minutes and goes through the screen, unchanged.
+
+Counting (V2.0.7). Each model is one `model_selection` experiment and the test of its signal one `relationship_test`: four in all, and two screened variants for a model that is promoted.
+
+What a miss means, written before the result. If a model has too few signals, loses in a period or has a pooled t under 2, it is recorded as that and nothing is built on it. No variation of this section is then run on its result: other hours, a margin over the cost, another refit schedule, another model family. Each would be one more try at the same question, and trying until one passes is the search that V1.5.6 stopped. Forecasting the hourly move from these features, traded at the market at these costs, is then closed, until there is an input that is not a price or a cost that has been measured to be lower (V2.0.21).
+
+What it does not show. Passing the promotion rule is not a strategy and not a profit; the screen judges that, at a hurdle of 4.20. The cost in the score is the spread at the close of the bar. The trade itself pays half the spread at the next M5 open and half at its exit eight hours later, as every trade does.
+
+Result, added after the run of 21:32 UTC (research memory, H-002593 and H-002594). Both models miss, and nothing is built.
+
+| Model | Signals | Pips before costs (t) | Cost | After costs (t) | After costs in 2011-2016, 2017-2020, 2021-2023 | Signals in each | Rank correlation in each |
+|---|---|---|---|---|---|---|---|
+| ridge | 2,473 | +3.12 (+3.16) | 1.67 | +1.45 (+1.47) | +3.53, -0.49, -1.50 | 1,291, 799, 383 | +0.048, +0.003, +0.017 |
+| trees | 1,545 | +3.20 (+2.44) | 1.72 | +1.48 (+1.13) | +2.07, -0.13, +2.69 | 991, 446, 108 | +0.072, -0.013, -0.006 |
+
+- The rule asked for a move after costs above zero in every period and a pooled t of 2. Neither model has either: both lose in 2017 to 2020, the ridge loses in 2021 to 2023 as well, and the t after costs is 1.47 and 1.13.
+- What the three changes did: a signal costs 1.67 to 1.72 pips where it cost 2.39 to 2.65, with no financing, and moves 3.1 to 3.2 pips before costs where it moved about 2.2. Over all years that leaves about +1.5 pips a signal, which cannot be told from zero.
+- What they did not do: the move is in 2011 to 2016. Before costs the ridge's signals made +5.22 pips there (t +3.31), +1.12 in 2017 to 2020 (t +0.87) and +0.18 in 2021 to 2023 (t +0.08). A model fitted again every January does not find after 2016 what one finds before it. Short signals outnumber long ones by about 2.5 and 3 to 1. That is the side the intraday drift of V1.5.6 would take on bars of the European morning; whether that drift is what the models found was not measured.
+- Counted: four experiments. N is 6,764 and the hurdle 4.20. By the rule written above the question is closed: no other hours, margin, refit schedule or model family is run on this result.
+
+The code is `atlas/research_engine/decisions.py` and `Engine.learn_decision`. The research loop trains the two models after those of V2.0.17, one every fifth turn. `decisions.py` is not one of the files a bundle's code hash is taken from, so the hash of an earlier training run still stands for the same code.
+
+### V2.0.21 The spread the practice account is quoted, logged for four weeks (9 December 2026, 21:30 UTC) [built]
+Old rule: what a trade costs in spread is the bid and ask of the stored OANDA candles at the M5 open. No process reads a quote, and nothing has compared the candles' spread with what an account is quoted. New rule: one process may read the practice account's quote, once an hour for four weeks, and keep its spread. Approved by the owner at 20:56 UTC.
+
+- What it does. `scripts/log_quote_spreads.py` waits for each whole hour, UTC, and two seconds after it asks the practice host for the account's EUR_USD quote. It writes one line to `research/audit/quotes/quote_spreads.jsonl`: the hour, when it asked, the time of the quote, whether the quote could be traded on, and the spread in pips. Four weeks after its first line it writes its own stop file and ends. `scripts/overnight_watchdog.ps1 -Mode quotes` starts it again if it dies. `research/audit/quotes/STOP` stops it.
+- What it is held to. GET requests only: the list of the token's accounts, once, and the account's quote. The practice host and no other: the three reads this version adds to the client (`get_accounts`, `get_pricing`, `get_position_book`) refuse any other host before a request is sent. The client still has no order, trade or position endpoint and still refuses a path that names one. The logger keeps no bid, no ask and no price: the quotes are from 2026 on, and no price from those years is to lie where research could read it (V1.5.2). It does not print or write the token or the account id.
+- How it is read, written before the first quote. On weekday closes from 06:00 to 20:00 UTC: the mean logged spread, less the mean spread of the candles of 2011 to 2023 at the M5 open in the same hour of day (`research/audit/cost_audit_v20.json`). Within 0.2 pip either way, the simulator's spread stands. Lower by a pip or more, it is a cost decision for the owner. Lower by less, it is reported; by itself it does not reverse the result on the question of V2.0.20, which needed the cost about halved. Higher by more than 0.2, results measured on the candles are optimistic by about that much. Fewer than 100 such quotes are not read. `scripts/log_quote_spreads.py --report` prints it.
+- What it may change: nothing by itself. What a trade costs is changed only by the owner, by a spec version, in either direction (V2.0.1). A quote of 2026 may inform a cost and nothing else, as OANDA's published financing rates of 2025 and 2026 did (V2.0.4): no hypothesis, feature, model, threshold or selection.
+
+Why: every verdict in this project rests on a spread that has not been checked against a quote. The best hourly models missed their cost by 0.16 to 0.36 pips, and the cost they paid was 2.39 to 2.65.
+
+What it cannot show. It is the practice host. Whether the owner's live account is quoted the same is something only that account can show, and no agent contacts a live trading host. It also sets quotes of December 2026 and January 2027 beside candles of 2011 to 2023: it says what is quoted now, not what was quoted then. The candles' yearly median spread stayed between 1.2 and 1.5 pips over those years.
+
+### V2.0.22 Client positioning as an input: the gate and its result (9 December 2026, 21:30 UTC) [probe built and run; closed]
+The review behind V2.0.20 found that every input of every model is a transform of two price series (EUR_GBP is the ratio of the other two), the quoted spread and the clock. OANDA's position book, the share of its own clients who are long and short an instrument at a moment, is the one input within reach of the same API that is none of these. The hypothesis, which comes from outside the training run: the net positioning of OANDA's clients leans against the next day's move. The test the owner approved: a ridge model with and without it, on the same rows and refits, passing only if the rank correlation rises in each of the three periods and the signal clears the promotion rule.
+
+The gate, written before anything was downloaded: the history has to reach back to the start of the first period of the screen, January 2011. The screen judges three periods (V1.5.6), and that rule is not moved to fit a source of data.
+
+- `scripts/probe_position_book.py` asks the practice host whether a snapshot exists, at noon UTC on a few dozen days between 2005 and 2023, and writes the answers to `research/audit/position_book_history.json`. It reads only whether a snapshot exists and keeps nothing a snapshot holds. It asks for no time after 2023 and never for the latest snapshot; `OandaClient.get_position_book` refuses both.
+- Result, 21:20 UTC, 31 requests: the first snapshot OANDA serves for EUR_USD is on 18 January 2017. One was found in the middle of every later year to 2023. The first period, 2011 to 2016, has no position book at all.
+- The gate is not passed and the item is closed. No position book was downloaded, no model was trained and nothing about positioning was looked at, so nothing is counted.
+
+Not to be read into this: a test on 2017 to 2023 alone. Two periods are not three, and passing two would not pass the screen.
 
 V1.5, applied 9 December 2026. Evaluator 1.5.0. Decided by the owner after the V1.4 run. The score formula, the discovery cost model at 0.25% risk per trade, the M1 check and the search space are unchanged. The V1.5 search writes `research/discovery/discovery_v15.sqlite`. Earlier ledgers are kept on disk and are refused on resume.
 

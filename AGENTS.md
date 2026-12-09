@@ -60,6 +60,16 @@ A test that encodes a rule the owner has changed is rewritten for the new rule, 
 - Trained models reach the count through a bundle (spec V2.0.18): `atlas research learn` writes one, on Colab or here, and the engine takes it in from `research\ml_inbox\`. Do not import a bundle's numbers any other way, and do not leave a bundle that was run out of the inbox: every setting it compared is a look that has to be counted.
 - After any change under `atlas/`, run `scripts\pack_colab.py` again and tell the owner the zip on Drive is stale. Colab runs what was packed.
 - A number that looks too good is checked before it is reported. The first hourly models showed a correlation of +0.35 that was two bars (`docs/DECISIONS.md`, "A defect found in it").
+- The decision models of spec V2.0.20 (`atlas/research_engine/decisions.py`) were one test, written down before it was run. Do not run another version of it on its result: other hours, a margin over the cost, another refit schedule or another model family is one more try at the same question.
+
+## The quote logger
+
+`scripts\log_quote_spreads.py` (spec V2.0.21) may be running under `scripts\overnight_watchdog.ps1 -Mode quotes`, until four weeks after its first line.
+
+- Once an hour it asks the practice host what the account is quoted for EUR_USD and keeps the spread. It has no order endpoint. Do not give it one, another host, or a field that holds a price: its quotes are from 2026 on.
+- To stop it: create `research\audit\quotes\STOP`. To stop its watchdog as well, create `STOP_WATCHDOG` beside it.
+- What it finds may inform a cost and nothing else, and what a trade costs is still changed only by the owner and a spec version. `scripts\log_quote_spreads.py --report` shows it.
+- OANDA's position book begins in January 2017 (spec V2.0.22). It does not cover the first period of the screen, so it is not a research input; do not download it without a new decision by the owner.
 
 ## Ask the owner
 

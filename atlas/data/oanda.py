@@ -4,6 +4,13 @@ The documented account-scoped route and the instrument route share query
 parameters. This client calls GET /v3/instruments/{instrument}/candles, which
 is the route named by the V1.1 specification and still present in the v20
 OpenAPI. It has no order method. Count is never combined with both from and to.
+
+Three more reads, each from the practice host and no other (spec V2.0.21 and
+V2.0.22, owner approval of 9 December 2026): the ids of the accounts a token
+can read, an account's current quote, and whether a position book snapshot
+exists for a time in the research years. None of them sends anything but a
+GET, and a path with an order, position or trade segment is still refused
+before any request.
 """
 
 from __future__ import annotations
@@ -31,6 +38,10 @@ class AuthFailure(OandaError):
 
 class PaginationStall(OandaError):
     pass
+
+
+class NotFound(OandaError):
+    """OANDA answered 404: what was asked for does not exist."""
 
 
 @dataclass
@@ -91,6 +102,8 @@ class OandaClient:
                 self.sleep(wait + self.rng.random() * 0.05)
                 delay = min(60.0, delay * 2)
                 continue
+            if response.status == 404:
+                raise NotFound("OANDA request failed with status 404")
             if response.status != 200:
                 raise OandaError(f"OANDA request failed with status {response.status}")
             try:
@@ -98,6 +111,42 @@ class OandaClient:
             except json.JSONDecodeError as exc:
                 raise OandaError("OANDA returned a non-JSON body") from exc
         raise OandaError(f"OANDA request failed with status {last_status}")
+
+    def _practice_only(self, what: str) -> None:
+        """Refuse a read that the owner approved for the practice host alone. A live trading host is never contacted for it."""
+        if self.host != PRACTICE_HOST:
+            raise OandaError(f"{what} is read from the practice host only")
+
+    def get_accounts(self) -> list:
+        """Ids of the accounts this token can read on the practice host."""
+        self._practice_only("the list of accounts")
+        payload = self._request("GET", "/v3/accounts")
+        return [str(item["id"]) for item in payload.get("accounts") or [] if item.get("id")]
+
+    def get_pricing(self, account_id: str, instruments: list) -> dict:
+        """The quotes an account on the practice host is shown now. A read: it places nothing and changes nothing."""
+        self._practice_only("an account's quote")
+        if not account_id:
+            raise OandaError("account id is required for a quote")
+        return self._request("GET", f"/v3/accounts/{account_id}/pricing", {"instruments": ",".join(instruments)})
+
+    def get_position_book(self, instrument: str, when) -> dict | None:
+        """OANDA's position book snapshot of `instrument` at `when`, or None when OANDA has none for that time.
+
+        `when` is a time in the research years. A time from 2024 on, or no time at all (which would be the latest snapshot),
+        is refused: nothing from those years may reach research.
+        """
+        from atlas.atlas_core.splits import assert_discovery_timestamp
+        from atlas.atlas_core.timealign import ensure_utc
+
+        self._practice_only("a position book")
+        if when is None:
+            raise OandaError("a position book is asked for a time in the research years, never for the latest snapshot")
+        assert_discovery_timestamp(when)
+        try:
+            return self._request("GET", f"/v3/instruments/{instrument}/positionBook", {"time": ensure_utc(when).strftime("%Y-%m-%dT%H:%M:%SZ")})
+        except NotFound:
+            return None
 
     def get_candles(self, instrument: str, params: dict) -> dict:
         if params.get("count") and params.get("from") and params.get("to"):
@@ -226,3 +275,76 @@ def probe_earliest(client: OandaClient, instrument: str, granularity: str, floor
         else:
             lo = mid
     return found
+
+
+def probe_earliest_book(client: OandaClient, instrument: str, floor, ceiling) -> dict:
+    """The first day from which OANDA serves a position book for `instrument`, between `floor` and `ceiling` (spec V2.0.22).
+
+    Only whether a snapshot exists is read; nothing a snapshot holds is kept or returned. A week is asked for at noon UTC on
+    its Wednesday, and on the Tuesday and the Thursday before it is called empty, so that a holiday is not taken for the start
+    of the history. The search assumes that once snapshots begin they go on; `later` asks for one week in the middle of every
+    year after the first, to show whether that held. `ceiling` may not lie after the research years.
+
+    Returns {"earliest": the first day found or None, "at_floor": True when the floor's own week already has one,
+             "asked": [(time, found), ...] in the order asked, "later": {year: found}}.
+    """
+    from datetime import timedelta
+
+    from atlas.atlas_core.splits import assert_discovery_timestamp
+    from atlas.atlas_core.timealign import ensure_utc
+
+    floor, ceiling = ensure_utc(floor), ensure_utc(ceiling)
+    assert_discovery_timestamp(ceiling)
+    known: dict = {}
+    asked: list = []
+
+    def has(moment) -> bool:
+        if moment not in known:
+            known[moment] = client.get_position_book(instrument, moment) is not None
+            asked.append((moment, known[moment]))
+        return known[moment]
+
+    def week_has(wednesday) -> bool:
+        return any(has(wednesday + timedelta(days=offset)) for offset in (0, -1, 1) if floor <= wednesday + timedelta(days=offset) <= ceiling)
+
+    first = floor.replace(hour=12, minute=0, second=0, microsecond=0)
+    if first < floor:
+        first += timedelta(days=1)
+    while first.weekday() != 2:
+        first += timedelta(days=1)
+    weeks = []
+    while first <= ceiling:
+        weeks.append(first)
+        first += timedelta(days=7)
+    if not weeks:
+        raise OandaError("there is no Wednesday noon between the floor and the ceiling")
+    if not week_has(weeks[-1]):
+        return {"earliest": None, "at_floor": False, "asked": asked, "later": {}}
+    low, high = 0, len(weeks) - 1
+    at_floor = week_has(weeks[0])
+    if at_floor:
+        high = 0
+    else:
+        # weeks[low] has no snapshot and weeks[high] has one.
+        while high - low > 1:
+            middle = (low + high) // 2
+            if week_has(weeks[middle]):
+                high = middle
+            else:
+                low = middle
+    # The first weekday with a snapshot, from the day after the last empty week's Thursday to the Thursday of the first week that has one.
+    day = weeks[0] - timedelta(days=1) if at_floor else weeks[low] + timedelta(days=2)
+    earliest = None
+    while day <= weeks[high] + timedelta(days=1):
+        if day.weekday() < 5 and floor <= day <= ceiling and has(day):
+            earliest = day
+            break
+        day += timedelta(days=1)
+    later = {}
+    for year in range((earliest or weeks[high]).year + 1, ceiling.year + 1):
+        sample = ensure_utc(earliest or weeks[high]).replace(year=year, month=7, day=1, hour=12, minute=0, second=0, microsecond=0)
+        while sample.weekday() != 2:
+            sample += timedelta(days=1)
+        if sample <= ceiling:
+            later[year] = week_has(sample)
+    return {"earliest": earliest, "at_floor": at_floor, "asked": asked, "later": later}

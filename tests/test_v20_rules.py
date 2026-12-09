@@ -333,6 +333,9 @@ def test_protected_paths_and_the_one_place_an_autonomous_component_may_write():
         # V2.0.18: a bundle of trained models decides what is counted and what is judged, and the notebook decides what Colab runs.
         "research/ml_inbox/colab_run_1/manifest.json", "research/ml_inbox/colab_run_1/predictions/123.parquet", "research/ml_engine/models/123.json",
         "notebooks/colab_launcher.ipynb", "atlas/research_engine/trainer.py", "atlas/research_engine/families.py", "atlas/research_engine/bundles.py", "scripts/pack_colab.py",
+        # V2.0.20 to V2.0.22: the rule that turns a forecast into a trade, and the two processes that read from the practice host and what they write.
+        "atlas/research_engine/decisions.py", "scripts/log_quote_spreads.py", "scripts/probe_position_book.py", "scripts/overnight_watchdog.ps1",
+        "research/audit/quotes/quote_spreads.jsonl", "research/audit/quotes/STOP", "research/audit/position_book_history.json",
     ]
     for path in protected:
         assert is_protected(path), path

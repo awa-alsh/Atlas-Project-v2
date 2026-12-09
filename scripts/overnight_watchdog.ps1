@@ -16,13 +16,20 @@
 #     python -m atlas report refresh ...                    stop file: research\discovery\STOP_REFRESH
 #     this script                                           stop file: research\discovery\STOP_WATCHDOG
 #
+# -Mode quotes: the log of the spread the practice account is quoted at each hourly close (spec V2.0.21)
+#     python scripts\log_quote_spreads.py                   stop file: research\audit\quotes\STOP
+#     this script                                           stop file: research\audit\quotes\STOP_WATCHDOG
+#     log: research\audit\quotes\quote_spreads.jsonl        logs: research\audit\quotes\logs
+#     The logger writes its own stop file when its four weeks are done, so it is not started again after that.
+#
 # Once a minute it checks for each job and starts it again if its process has gone.
 # It does not restart a job whose stop file exists. While it runs it asks Windows
 # not to go to sleep; that request ends with the script.
-# It places no orders and reads no credentials.
+# It places no orders and reads no credentials. The quote logger it starts in -Mode quotes
+# reads the OANDA token from .env to ask the practice host for a quote; it has no order endpoint.
 
 param(
-    [ValidateSet("engine", "screen", "search")][string]$Mode = "engine",
+    [ValidateSet("engine", "screen", "search", "quotes")][string]$Mode = "engine",
     [int]$Workers = 4,
     [int]$RefreshMinutes = 60,
     [string]$Model = "qwen3.5:9b",
@@ -46,6 +53,12 @@ if ($Mode -eq "engine") {
         @{ name = "ideas"; pattern = "atlas research auto"; stop = "STOP"; args = @("-m", "atlas", "research", "auto", "--data", "data/snapshot", "--model", $Model) },
         @{ name = "validate"; pattern = "atlas report validate-screen"; stop = "STOP_VALIDATE"; args = @("-m", "atlas", "report", "validate-screen", "--data", "data/snapshot", "--watch") },
         @{ name = "book"; pattern = "atlas report book"; stop = "STOP_BOOK"; args = @("-m", "atlas", "report", "book", "--data", "data/snapshot", "--every", "20") }
+    )
+} elseif ($Mode -eq "quotes") {
+    # The log of quoted spreads of spec V2.0.21: read-only, the practice host only, one line an hour for four weeks.
+    $state = Join-Path $repo "research\audit\quotes"
+    $jobs = @(
+        @{ name = "quotes"; pattern = "log_quote_spreads"; stop = "STOP"; args = @("scripts\log_quote_spreads.py") }
     )
 } else {
     $state = Join-Path $repo "research\discovery"

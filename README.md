@@ -8,6 +8,8 @@ Research platform for EUR_USD, with GBP_USD and EUR_GBP as support pairs: their 
 
 Nothing has passed the screen, the book is empty, and no profit is claimed. The project is being rebuilt from a strategy generator into a research platform, in the phases of `UPGRADE.md`. Phases 1 and 2 are done; phases 3 to 6 exist in a first form (the research engine below); the machine learning engine can be run on Colab or here (V2.0.18, below); evidence-driven scheduling and the new report page are not built.
 
+The first full training run (210 models) was taken in on 9 December 2026: none was promoted. Three experiments followed it, each written down before its result (V2.0.20 to V2.0.22, below): the decision a script would make with a model missed its rule; OANDA's position book does not reach back far enough to be researched; a read-only log of the spread the practice account is quoted is running until 6 January 2027.
+
 - `docs/ARCHITECTURE.md`: what exists and what is planned.
 - `docs/DECISIONS.md`: why each rule is what it is, with the evidence.
 - `docs/IMPLEMENTATION_CHECKLIST.md`: the current phase.
@@ -105,7 +107,7 @@ The local search is stopped (V1.5.6) and is resumed only by an owner decision. I
 
 ## Layout
 
-`atlas/atlas_core` is the shared clock, the feature library, the only P&L evaluator (`simulator.py`, `kernel.py`), the score and gates (`metrics.py`), the M1 stop check (`stops.py`), the discovery cost model (`policy.py`, `financing.py`), the count of everything tried (`accounting.py`), the list of protected infrastructure (`protected.py`) and the ML labels (`labels.py`). `atlas/data` acquires OANDA candles. `atlas/local_research` is the strategy DSL, the search, the ledger, the evaluation path and the reports. `atlas/research_engine` is the research loop, its memory, the expression language, the relationship test, and the machine learning engine (`families.py`, `trainer.py`, `bundles.py`). `atlas/ml_research` is the older tabular models and the Colab file helpers. `notebooks/colab_launcher.ipynb` only calls the package.
+`atlas/atlas_core` is the shared clock, the feature library, the only P&L evaluator (`simulator.py`, `kernel.py`), the score and gates (`metrics.py`), the M1 stop check (`stops.py`), the discovery cost model (`policy.py`, `financing.py`), the count of everything tried (`accounting.py`), the list of protected infrastructure (`protected.py`) and the ML labels (`labels.py`). `atlas/data` acquires OANDA candles, and reads the practice account's quote and whether a position book exists; it has no order endpoint. `atlas/local_research` is the strategy DSL, the search, the ledger, the evaluation path and the reports. `atlas/research_engine` is the research loop, its memory, the expression language, the relationship test, the machine learning engine (`families.py`, `trainer.py`, `bundles.py`) and the decision a script would make with a model (`decisions.py`). `atlas/ml_research` is the older tabular models and the Colab file helpers. `notebooks/colab_launcher.ipynb` only calls the package.
 
 ## The machine learning engine, on Colab or here (V2.0.18)
 
@@ -137,6 +139,24 @@ On the PC, the same command works (networks are slow here: torch is the processo
 A model trained on another computer is judged here, but its numbers cannot be checked here. A strategy on such a model that passes the screen is provisional until the model has been trained again on this PC.
 
 Colab has no M1 and no ledger, and nothing is marked qualified there. The notebook no longer starts the older baseline runner (`atlas research ml`), which is still in the code.
+
+## After the first full run: three experiments (V2.0.20 to V2.0.22)
+
+The run of 9 December 2026 (189 models and 21 ensembles) is in `research\ml_inbox\colab_t4_20261209` and was counted: N 6,760, hurdle 4.20, nothing promoted. On one question, hourly bars held eight hours, every model moved the right way before costs: the best made about 2.2 pips a signal and paid about 2.4. `docs/DECISIONS.md`, "The review of the training run, and three experiments", has the review and the reasons.
+
+**The decision a script would make (V2.0.20).** The two fixed models, fitted again every January, traded only on bars that close from 06:00 to 12:59 UTC and only where the forecast in pips is at least the spread quoted at the bar plus 0.2. The research engine trains them by itself (`atlas/research_engine/decisions.py`). Result: 2,473 and 1,545 signals, +1.45 and +1.48 pips after costs over all years (t 1.47 and 1.13), positive in 2011 to 2016 and not after. The rule asked for every period and a t of 2, so nothing was built. It was one test; no other hours, margin or refit schedule is to be run on its result.
+
+**The spread the practice account is quoted (V2.0.21).** Read-only, the practice host only, one line an hour, the spread and no price:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\overnight_watchdog.ps1 -Mode quotes   # keeps it running; it ends itself after four weeks
+.\.venv\Scripts\python.exe scripts\log_quote_spreads.py --report                                  # what has been logged, against the candles' spread
+New-Item research\audit\quotes\STOP -ItemType File                                                # stop it (STOP_WATCHDOG stops the watchdog)
+```
+
+It writes `research\audit\quotes\quote_spreads.jsonl`. How it is read was written first: on weekday closes from 06:00 to 20:00 UTC, the mean logged spread less the candles' mean at the same hour. Within 0.2 pip the simulator's spread stands; lower by a pip or more is a decision for the owner; nothing changes what a trade costs without a spec version. It needs `OANDA_API_TOKEN` in `.env` and, if the token reads more than one practice account, `OANDA_ACCOUNT_ID`. The watchdog has to be started again after a reboot.
+
+**Client positioning (V2.0.22).** `scripts\probe_position_book.py` asked how far back OANDA serves its position book: the first snapshot is on 18 January 2017. The first period of the screen starts in 2011, so it cannot be researched under the screen's rules, and nothing of it was downloaded.
 
 Data, `.env`, SQLite ledgers, and model weights stay out of Git. Do not put a SQLite ledger on Google Drive; `Ledger` refuses such a path.
 

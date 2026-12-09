@@ -279,6 +279,16 @@ The gate, written before anything was downloaded: the history has to reach back 
 
 Not to be read into this: a test on 2017 to 2023 alone. Two periods are not three, and passing two would not pass the screen.
 
+### V2.0.23 One validation of four trained models that did not qualify (9 December 2026, 22:50 UTC) [run once]
+Old rule (V1.5.2): a validation score is computed only for the best qualified candidate of a slice. New rule: once, and for these four only, the owner has the models of the December 2026 training run that were positive after costs on 2011-2023 traded on the validation window: tcn direction D 14,400 minutes, gru direction D 7,200, mlp move D 14,400 and gru move D 7,200, all features. None passed the promotion rule (best pooled t 0.68). Approved by the owner at 22:47 UTC, after being told the four were picked by their research results, that a pass would not make them tradeable, and that these years are spent for them.
+
+- The bundle holds predictions, not weights. Each model is refit once in one more walk-forward step: rows resolved by 31 December 2023, its setting chosen on the last twelve months of that as in every step, predicting 1 January 2024 to the end of the last complete month. Its definition is otherwise unchanged. The refit ran on this computer's processor; the networks were trained on a graphics card, so their numbers differ a little.
+- The strategy is the engine's own for a model: the signal at one typical size (k 10), its hold, the wide stop of `STOPS_BY_HOLD` at 3:1. `ValidationScorer` runs it with the same simulator, costs, 0.25% risk per trade and trade floor, stores it and logs it. The four are counted among the validated candidates.
+- Each refit's setting choice uses 2023 rows and is counted as a `model_selection` experiment.
+- The code is `atlas/validation/model_check.py`, `scripts/validate_bundle_models.py`. It refuses to run once its result file exists. Its predictions are under `research/validation/model_predictions/`, never in research memory.
+
+Why: the owner asked for a monthly return of these models on years they were not picked on. What it cannot show: whether they work. Four models chosen by their 2011-2023 results and then looked at once on 2024 on give a selected number; a positive one does not make any of them tradeable (V1.5.2), and nothing found here is run again with another stop, threshold or hold.
+
 V1.5, applied 9 December 2026. Evaluator 1.5.0. Decided by the owner after the V1.4 run. The score formula, the discovery cost model at 0.25% risk per trade, the M1 check and the search space are unchanged. The V1.5 search writes `research/discovery/discovery_v15.sqlite`. Earlier ledgers are kept on disk and are refused on resume.
 
 ### V1.5.1 Trade floor by how often a model can trade

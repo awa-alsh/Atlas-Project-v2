@@ -884,6 +884,14 @@ Result (21:32 UTC, the engine's own run; research memory H-002593 and H-002594):
 - Affected: `atlas/data/oanda.py` (`get_position_book`, `probe_earliest_book`), `scripts/probe_position_book.py` (new), `tests/test_v20_practice_reads.py`.
 - `get_position_book` refuses a time from 2024 on and refuses to be asked for the latest snapshot.
 
+## Four unqualified models on the validation window, once (spec V2.0.23)
+
+- Previous rule: only the best qualified candidate of a slice is validated (V1.5.2). New rule: once, the four models of the December 2026 training run that were positive after costs on 2011-2023 (tcn direction D 14,400; gru direction D 7,200; mlp move D 14,400; gru move D 7,200) are refit through 2023 and traded on the validation window by the engine's rule for a model. Asked for by the owner at 22:45 UTC and approved at 22:47, after being told why it is outside the rule.
+- Reason: the owner wants their monthly return on years they were not picked on.
+- The second Colab run of the same day (`research/ml_inbox/colab_l4_20261209_rerun`, an NVIDIA L4) is the same 210 definitions as the first; its after-cost results correlate 0.98 with the first's. It adds nothing to the count. The four were read from the first bundle.
+- Affected: `atlas/validation/model_check.py` (new), `scripts/validate_bundle_models.py` (new), `tests/test_v20_model_check.py` (new), `research/validation/` (four more validated candidates, the access log, `model_predictions/`, `model_check_v2_0_23.json`), `research/screen/experiments.jsonl` (four `model_selection` experiments).
+- Verification: the tests check that a refit is a new definition, that its step trains on nothing resolved after 2023, and that the check refuses to run a second time. The result is below, as computed.
+
 ## Known limits, added by this work
 
 - The quotes are the practice host's. Whether a live account is quoted the same cannot be found out by an agent.

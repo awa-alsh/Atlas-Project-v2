@@ -1,6 +1,6 @@
 # Implementation checklist
 
-Spec: `ATLAS_MASTER_SPEC.md`, the V1.1 text with the V1.2, V1.3, V1.4 and V1.5 amendments. Evaluator `1.5.0`.
+Spec: `ATLAS_MASTER_SPEC.md`, the V1.1 text with the V1.2, V1.3, V1.4, V1.5 and V2.0 amendments. Evaluator `2.0.0`.
 
 Acceptance command:
 
@@ -8,15 +8,15 @@ Acceptance command:
 .\.venv\Scripts\python.exe -m pytest tests -v --tb=line
 ```
 
-Result on this machine on 9 December 2026 (Python 3.11.9, Windows, pytest 9.2.0):
+Result on this machine on 9 December 2026, 18:56 UTC (Python 3.11.9, Windows, pytest 9.2.0):
 
 ```text
-80 passed in 9.35s
+220 passed in 68.67s
 ```
 
-Log: `docs/milestones/pytest_v1_5.txt`. Earlier logs: `pytest_v1_1.txt` (26 passed, V1.1) and `pytest_v1_3.txt` (54 passed, part-way through V1.3). CUDA: not installed (`torch 2.15.0+cpu`).
+Log: `docs/milestones/pytest_v2_0.txt`. Earlier logs: `pytest_v1_1.txt` (26 passed, V1.1), `pytest_v1_3.txt` (54 passed, part-way through V1.3), `pytest_v1_4.txt` and `pytest_v1_5.txt` (155 passed, V1.5). CUDA: not installed (`torch 2.15.0+cpu`).
 
-Sections A to G were written for V1.1 and are kept as the record of that milestone. Where they describe the discovery rank, the 8% halt during discovery or the M1 check, the V1.3 and V1.4 sections at the end replace them. Reasons and evidence are in `docs/DECISIONS.md`.
+Sections A to G were written for V1.1 and are kept as the record of that milestone. Where they describe the discovery rank, the 8% halt during discovery or the M1 check, the V1.3 and V1.4 sections replace them; where any section describes the financing proxy, two traded pairs or a daily floor above ten, the V2.0 section at the end replaces it. Reasons and evidence are in `docs/DECISIONS.md`.
 
 ## A — repository, config, fixtures
 
@@ -164,3 +164,60 @@ Evidence: `tests/test_v14_rules.py` (8 tests).
 - [ ] An idea that passes the screen. None so far
 - [ ] V1.5.4 practice-account order script. Not written yet. Nothing that places an order has been run
 - [ ] A qualified model that also passes validation with a score of 0.01 or more. None so far
+
+## Research architecture upgrade (`UPGRADE.md`)
+
+The spec is V2.0 from Phase 2. The map of what exists and what is planned is `docs/ARCHITECTURE.md`.
+
+- [x] Phase 1, audit (9 December 2026). Record: `docs/milestones/upgrade_phase1_audit.md`. Evidence: `research/audit/`. Tool: `scripts/audit_costs.py`. 155 tests passed; no rule, cost, ledger or spec text changed
+- [x] Owner decision (15:30 UTC): the daily trade floor becomes 10 closed trades in every test year. Recorded in `docs/DECISIONS.md`; not in the spec or the code yet
+- [x] Owner decision (15:30 UTC): look for OANDA's own historical financing rates and download them if they exist; the proxy stays until they are tested
+- [x] OANDA's published financing rates saved: 364 dates, 10 December 2025 to 8 December 2026, `data/financing/oanda_published/division1_group1/` (`scripts/fetch_oanda_financing.py`). OANDA publishes the last 365 days only
+- [x] Owner decision (15:45 UTC): rebuild the financing of 2011 to 2023 from OANDA's method and central-bank rates, tested against the saved year, with a safety margin
+- [x] Owner's division: OANDA Europe or UK. Division 4 saved (`division4_group1`); every row equals division 1
+- [x] Financing schedule rebuilt and tested (`scripts/rebuild_financing.py`, `data/financing/rebuilt/`): fee 1.00% and margin 0.75% a side, no credits; never cheaper than OANDA on EUR_USD in the saved year
+- [x] Phase 2, architecture (9 December 2026). Record: `docs/milestones/upgrade_phase2_architecture.md`
+  - [x] Spec V2.0.1 to V2.0.15 written; conflicting earlier sections marked; `docs/DECISIONS.md`, "Decisions for V2.0", with previous rule, new rule, reason, components and verification for each change
+  - [x] V2.0.2 one traded pair: `assert_simulated_instrument` refuses GBP_USD and EUR_GBP; the loop runs on EUR_USD alone
+  - [x] V2.0.3 daily trade floor capped at 10 a year (`trade_floor`)
+  - [x] V2.0.4 financing schedule in both kernels, pinned by hash (`atlas_core/financing.py`, `policy.py`); cost model `4b56529961772ddb`; fixtures unchanged under the constant rates
+  - [x] V2.0.4 verified on real candles: 823,194 probe trades, identity exact, `research/audit/cost_audit_v20.json`
+  - [x] V2.0.7 count of everything tried: `atlas_core/accounting.py`, `research/screen/experiments.jsonl`, a second look under a new cost model counted
+  - [x] V2.0.9 protected infrastructure: `atlas_core/protected.py`; `AGENTS.md`, `CLAUDE.md`, `.cursor/rules/atlas-protected-rules.mdc`
+  - [x] `docs/ARCHITECTURE.md`, `configs/v2_0.yaml`, README
+  - [x] The idea loop stopped by stop files in `research/screen`; its instructions to the model brought into line with V2.0
+  - [x] `.gitignore` no longer hides `atlas/data`
+  - [x] Acceptance: `docs/milestones/pytest_v2_0.txt`, `foundation_result.json` for spec 2.0
+- [ ] Owner: commit `atlas/data` (seven files that were never in git) and decide what to do about `Atlas Project v2.zip` in the first commit, which is what makes the push fail
+- [x] Phase 3, first form (9 December 2026, spec V2.0.16). Record: `docs/milestones/upgrade_phase3_engine.md`
+  - [x] Expression language: whitelisted parser, causal features, standardized signal, content-addressed registry (`atlas/research_engine/expressions.py`); signal family `expr`
+  - [x] Relationship test: mid move and estimated cost by period, counted as an experiment (`relationships.py`); promotion rule; the opposite claim as its own counted hypothesis
+  - [x] Research memory: SQLite plus an append-only log, relations, statuses, kinds of failure; 882 earlier ideas entered (`memory.py`, `research/memory/`)
+  - [x] Hypothesis sources: written catalog of 83, the language model through a parsed reply, a sampler (`hypotheses.py`)
+  - [x] The loop, its report and its watchdog mode: `atlas research discover`, `research/engine/REPORT.md`, `scripts/overnight_watchdog.ps1 -Mode engine`
+  - [ ] Symbolic regression or genetic search over expressions
+  - [ ] The model analysing results and designing follow-ups beyond proposing with memory in view
+  - [ ] The 195,649 trials of the stopped search entered into memory as findings (only the 882 ideas of the screen are)
+- [x] Phase 4, in part: holds of 7,200 and 14,400 minutes, stops of 180, 240 and 360 pips, a 16-day execution tail; the catalog reaches ten days and includes multi-day claims decided in liquid hours
+  - [ ] Dedicated H4 and daily models; an entry delayed from the daily close to liquid hours for daily signals
+- [x] Phase 5, a first branch only (spec V2.0.17): ridge and gradient-boosted trees, walk-forward, one label, 25 fixed features, signal family `pred` (`learning.py`)
+- [x] Phase 5, the engine for Colab or this computer (9 December 2026, spec V2.0.18). Record: `docs/milestones/upgrade_phase5_learning.md`
+  - [x] Nine model families and their ensemble: linear, XGBoost, LightGBM, CatBoost, residual network, temporal convolutions, GRU, LSTM, transformer (`families.py`)
+  - [x] Three objectives: the move, its direction, the outcome of a fixed exit by the simulator's fill rules (`trainer.py`)
+  - [x] Searches over written settings, chosen inside each training window; small, standard and large
+  - [x] The bundle, resumable step by step; a smoke test that shows no result; `atlas research learn`
+  - [x] Taking a bundle in: checks, the count of every setting and model, the same judgement as a model trained here (`bundles.py`, `Engine.adopt`, `research/ml_inbox/`)
+  - [x] Colab: `scripts/pack_colab.py` and the notebook, run from packed code
+  - [x] Support-pair ablation as an option (`--feature-sets all,own`)
+  - [ ] A run on Colab itself. Built and tested here, on the processor and under Colab's older pandas; not yet run on a Colab graphics card
+  - [ ] Calibrated probabilities, quantiles, abstention beyond the threshold
+  - [ ] A model that accepts or rejects Engine A's signals
+  - [ ] The retraining check for a bundle's model that passes the screen, as a command
+  - [ ] torch with CUDA on this computer
+- [x] Phase 6, in part: one loop runs the catalog, the language model, the sampler and the trained models in a fixed rotation, restartable and counted
+  - [ ] Evidence-driven allocation of effort, recorded with its reasons
+- [ ] Phase 5, machine learning engine
+- [ ] Phase 6, research scheduler
+- [ ] Phase 7, qualification
+- [ ] Phase 8, portfolio
+- [ ] Phase 9, practice execution: not to be built or run without the owner's authorization

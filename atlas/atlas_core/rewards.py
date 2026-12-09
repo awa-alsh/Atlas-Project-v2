@@ -25,9 +25,12 @@ TEMPLATES = (
 )
 
 # Search grids (ATLAS_MASTER_SPEC.md V1.3). Stops in pips, holds in minutes.
-STOP_PIPS = (5, 8, 10, 15, 20, 30, 45, 60, 90, 120)
+# V2.0.10 and V2.0.16 (longer horizons): holds of five and ten days (7,200 and 14,400 minutes) and
+# stops of 180, 240 and 360 pips were added. Every earlier value is still here, so every earlier
+# candidate has the id and the exit it always had.
+STOP_PIPS = (5, 8, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240, 360)
 REWARD_RISKS = ("1.0", "1.5", "2.0", "3.0")
-HOLD_MINUTES = (30, 60, 120, 240, 480, 960, 1440, 2880, 5760)
+HOLD_MINUTES = (30, 60, 120, 240, 480, 960, 1440, 2880, 5760, 7200, 14400)
 
 # Stops sized to the recent range (ATLAS_MASTER_SPEC.md V1.5.14). A range stop is this many tenths of the
 # average true range of the last RANGE_PERIOD completed bars of the strategy timeframe; 0 means a fixed stop.

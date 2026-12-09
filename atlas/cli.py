@@ -241,12 +241,82 @@ def cmd_research_crosspair(args) -> int:
 
     snapshot = Path(args.data)
     parquet_root = snapshot / "parquet" if (snapshot / "parquet").exists() else snapshot
-    body = run_crosspair(parquet_root, instrument=args.instrument, out_dir=Path(args.out), count=args.count)
+    try:
+        body = run_crosspair(parquet_root, instrument=args.instrument, out_dir=Path(args.out), count=args.count)
+    except ValueError as exc:
+        # Spec V2.0.2: only EUR_USD is simulated, so there is no other pair to carry an idea to.
+        print(redact(str(exc)))
+        return 2
     for row in body["rows"]:
         periods = " ".join("none" if value is None else f"{value * 100:+.3f}%" for value in row["periods"].values())
         t = "none" if row["t"] is None else f"{row['t']:+.2f}"
         r = "none" if row["r_per_month"] is None else f"{row['r_per_month']:+.2f}R a month"
         print(f"{row['idea'][:40]:40} EUR_USD t {row['home_t']:+.2f} | {body['instrument']} t {t}, {r}, periods {periods}, up in all: {row['positive_in_every_period']}, passed: {row['passed']}")
+    return 0
+
+
+def cmd_research_discover(args) -> int:
+    """The research engine of spec V2.0.16: hypotheses, relationship tests, strategies only where justified. Pre-2024 candles only."""
+    blocked = _require_foundation()
+    if blocked:
+        return blocked
+    try:
+        assert_discovery_path(args.data)
+    except LeakageError as exc:
+        print(redact(str(exc)))
+        return 2
+    from atlas.research_engine.engine import run_engine
+    from atlas.research_engine.hypotheses import ollama_transport
+
+    snapshot = Path(args.data)
+    parquet_root = snapshot / "parquet" if (snapshot / "parquet").exists() else snapshot
+    if not parquet_root.exists():
+        print("Discovery snapshot was not found. Research was not started.")
+        return 2
+    transport = None if args.no_model else ollama_transport(args.model)
+    run_engine(parquet_root, out_dir=Path(args.out), screen_dir=Path(args.screen_dir), memory_dir=Path(args.memory), minutes=args.minutes, max_turns=args.max_turns, transport=transport,
+               use_ml=not args.no_ml, device=args.device, inbox=Path(args.inbox))
+    return 0
+
+
+def cmd_research_learn(args) -> int:
+    """The training run of the machine learning engine (spec V2.0.18). Pre-2024 M5 and higher candles only; writes a bundle and nothing else."""
+    blocked = _require_foundation()
+    if blocked:
+        return blocked
+    try:
+        assert_discovery_path(args.data)
+    except LeakageError as exc:
+        print(redact(str(exc)))
+        return 2
+    import faulthandler
+
+    from atlas.research_engine import families, trainer
+
+    # If a library ends the interpreter, say where: on Colab that is the only clue to which model family did it.
+    faulthandler.enable()
+    snapshot = Path(args.data)
+    parquet_root = snapshot / "parquet" if (snapshot / "parquet").exists() else snapshot
+    if not parquet_root.exists():
+        print("Discovery snapshot was not found. Training was not started.")
+        return 2
+
+    def listed(text, allowed):
+        return tuple(allowed) if text in (None, "", "all") else tuple(part.strip() for part in text.split(",") if part.strip())
+
+    try:
+        plan = None if not args.plan else tuple((part.split(":")[0].strip().upper(), int(part.split(":")[1])) for part in args.plan.split(",") if part.strip())
+        chosen = listed(args.families, families.FAMILIES)
+        objectives = listed(args.objectives, trainer.OBJECTIVES)
+        feature_sets = tuple(part.strip() for part in args.feature_sets.split(",") if part.strip())
+        history = trainer.History.from_snapshot(parquet_root)
+        if args.smoke:
+            return 1 if trainer.smoke(history, family_names=chosen, objectives=objectives, device=args.device)["failures"] else 0
+        trainer.run_training(history, Path(args.out), plan=plan, objectives=objectives, family_names=chosen, feature_sets=feature_sets, search=args.search, minutes=args.minutes,
+                             device=args.device, retry=args.retry)
+    except (ValueError, IndexError) as exc:
+        print(redact(f"Training was not started: {exc}"))
+        return 2
     return 0
 
 
@@ -567,6 +637,30 @@ def build_parser() -> argparse.ArgumentParser:
     auto.add_argument("--max-ideas", type=int, default=None)
     auto.add_argument("--model", default="qwen3.5:9b", help="Ollama model on this computer")
     auto.add_argument("--no-model", action="store_true", help="backlog and sampler only")
+    discover = research_sub.add_parser("discover", help="the research engine: hypotheses, relationship tests, strategies only where a relationship pays its costs")
+    discover.add_argument("--data", default="data/snapshot")
+    discover.add_argument("--out", default="research/engine", help="report, status and the STOP file")
+    discover.add_argument("--screen-dir", default="research/screen", help="where everything tried is counted")
+    discover.add_argument("--memory", default="research/memory")
+    discover.add_argument("--minutes", type=float, default=None, help="stop after this many minutes; default runs until research/engine/STOP exists")
+    discover.add_argument("--max-turns", type=int, default=None)
+    discover.add_argument("--model", default="qwen3.5:9b", help="Ollama model on this computer")
+    discover.add_argument("--no-model", action="store_true", help="catalog and sampler only")
+    discover.add_argument("--no-ml", action="store_true", help="train no prediction models")
+    discover.add_argument("--device", default="cuda", help="where gradient-boosted trees are trained: cuda for the graphics card, cpu otherwise")
+    discover.add_argument("--inbox", default="research/ml_inbox", help="folder that bundles of `atlas research learn` are copied into; each model in it is counted and judged")
+    learn = research_sub.add_parser("learn", help="the machine learning engine's training run, on Colab or here: writes a bundle for the research engine to take in")
+    learn.add_argument("--data", required=True, help="the discovery snapshot or cache: pre-2024 M5 and higher candles")
+    learn.add_argument("--out", default="research/ml_engine", help="the bundle folder; a run goes on from what is already in it")
+    learn.add_argument("--minutes", type=float, default=None, help="stop after this many minutes; run again to go on. Creating STOP in the bundle folder stops it too")
+    learn.add_argument("--search", default="standard", choices=("small", "standard", "large"), help="settings compared for (linear, trees, networks): small 2/3/2, standard 3/6/4, large 5/12/8")
+    learn.add_argument("--families", default="all", help="comma-separated: linear, xgboost, lightgbm, catboost, mlp, tcn, gru, lstm, transformer")
+    learn.add_argument("--objectives", default="all", help="comma-separated: move, direction, outcome")
+    learn.add_argument("--feature-sets", default="all", help="all, own (EUR_USD's features only), or all,own to answer whether the other pairs help")
+    learn.add_argument("--plan", default=None, help="timeframes and holds in minutes, such as D:7200,H4:5760; default is the written plan of seven")
+    learn.add_argument("--device", default="auto", help="auto uses the graphics card when there is one; cuda or cpu to force")
+    learn.add_argument("--smoke", action="store_true", help="fit each family once, briefly, and report only whether it ran; writes nothing and shows no result")
+    learn.add_argument("--retry", action="store_true", help="try again the models that were left out because the process ended twice while they were being trained")
     model = research_sub.add_parser("model", help="train the prediction model walk-forward on this computer and screen its signals")
     model.add_argument("--data", default="data/snapshot")
     model.add_argument("--out", default="research/screen")
@@ -692,6 +786,10 @@ def main(argv=None) -> int:
         return cmd_research_auto(args)
     if args.command == "research" and args.engine == "crosspair":
         return cmd_research_crosspair(args)
+    if args.command == "research" and args.engine == "discover":
+        return cmd_research_discover(args)
+    if args.command == "research" and args.engine == "learn":
+        return cmd_research_learn(args)
     if args.command == "research" and args.engine == "model":
         return cmd_research_model(args)
     if args.command == "registry":

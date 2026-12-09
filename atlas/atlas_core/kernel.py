@@ -141,21 +141,25 @@ def _accrue(
     direction: int,
     roll_ns: np.ndarray,
     roll_mult: np.ndarray,
-    long_num: int,
-    long_den: int,
-    short_num: int,
-    short_den: int,
+    roll_long: np.ndarray,
+    roll_short: np.ndarray,
+    rate_den: int,
     cost_num: int,
     cost_den: int,
 ) -> int:
-    rate_num = long_num if direction == 1 else short_num
-    rate_den = long_den if direction == 1 else short_den
+    """Financing for every rollover in (entry, until]: units x entry price x that rollover's rate x its days.
+
+    `roll_long` and `roll_short` hold the annual rate charged at each rollover
+    in millionths; `rate_den` turns a rate into one day's share of it. Each
+    rollover's charge is rounded up to a tick on its own.
+    """
+    rates = roll_long if direction == 1 else roll_short
     charge = 0
     for i in range(len(roll_ns)):
         instant = int(roll_ns[i])
         if entry_ns < instant <= until_ns:
             charge += ceil_div(
-                units * entry_price * rate_num * int(roll_mult[i]) * cost_num,
+                units * entry_price * int(rates[i]) * int(roll_mult[i]) * cost_num,
                 rate_den * cost_den,
             )
     return charge
@@ -243,6 +247,8 @@ def walk_reference(
     origin_index,
     roll_ns,
     roll_mult,
+    roll_long,
+    roll_short,
     cfg: dict,
 ) -> KernelResult:
     cash = int(cfg["starting_equity"])
@@ -274,10 +280,9 @@ def walk_reference(
             pos.direction,
             roll_ns,
             roll_mult,
-            cfg["long_num"],
-            cfg["long_den"],
-            cfg["short_num"],
-            cfg["short_den"],
+            roll_long,
+            roll_short,
+            cfg["rate_den"],
             cfg["cost_num"],
             cfg["cost_den"],
         )
@@ -320,10 +325,9 @@ def walk_reference(
             position.direction,
             roll_ns,
             roll_mult,
-            cfg["long_num"],
-            cfg["long_den"],
-            cfg["short_num"],
-            cfg["short_den"],
+            roll_long,
+            roll_short,
+            cfg["rate_den"],
             cfg["cost_num"],
             cfg["cost_den"],
         )

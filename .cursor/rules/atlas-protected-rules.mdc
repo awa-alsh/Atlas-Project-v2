@@ -1,0 +1,37 @@
+---
+description: Project Atlas safeguards and protected research infrastructure
+alwaysApply: true
+---
+
+# Project Atlas safeguards
+
+Full instructions: `AGENTS.md`. Authority: `ATLAS_MASTER_SPEC.md` (newest version at the top wins) and `docs/DECISIONS.md`. Re-read a file immediately before editing it.
+
+## Never
+
+- Expose `.env` or a credential. Place an order or contact a live trading host.
+- Download data or add an instrument without the owner's approval.
+- Read M1 for anything but stop-loss verification. Add market-regime classification.
+- Let anything from 2024 on steer research. Only `atlas/validation` opens those candles, and it logs each opening.
+- Delete, reset or shorten anything under `research/`. The count of everything tried only grows.
+- Compute trade profit outside `atlas.execution.simulate`.
+- Make qualification easier or a trade cheaper to get a pass. Report a result that was not computed.
+
+## Protected: owner approval and a spec version first
+
+The paths in `PROTECTED` in `atlas/atlas_core/protected.py`: simulator and costs, score and gates, trade floor, luck hurdle and its count, risk limits, the split of the years, validation access, data, tests, spec, decision log.
+
+An approved change is made in one piece:
+
+```text
+ATLAS_MASTER_SPEC.md   next version: old rule, new rule, why
+docs/DECISIONS.md      previous rule, new rule, reason, affected components, verification
+code + tests           together; bump atlas/atlas_core/version.py if the evaluator's output changes
+docs/milestones/       test log and foundation_result.json after the whole suite passes
+```
+
+## Routine
+
+- Tests: `.\.venv\Scripts\python.exe -m pytest tests`. Synthetic candles only; no test reads `data/` or `research/`.
+- Count every experiment on the research years: `screen_and_record` for a variant, `atlas.atlas_core.accounting.record_experiment` for anything else data-dependent, whatever it finds.
+- Autonomous components (the language model, its code, a scheduler) write only under `research/sandbox/`.

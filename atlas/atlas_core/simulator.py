@@ -9,6 +9,7 @@ from decimal import Decimal
 import numpy as np
 import pandas as pd
 
+from atlas.atlas_core.financing import RATE_DEN, FinancingSchedule, annual_rate_millionths, day_number
 from atlas.atlas_core.instruments import EXECUTION_INSTRUMENT, assert_simulated_instrument
 from atlas.atlas_core.kernel import (
     REJECT_ABSTAIN,
@@ -23,14 +24,13 @@ from atlas.atlas_core.kernel import (
 from atlas.atlas_core.money import (
     MONEY_SCALE,
     PRICE_SCALE,
-    annual_rate_ratio,
     decimal_to_ticks,
     fraction_micros,
     ratio,
     ticks_to_decimal,
     to_decimal,
 )
-from atlas.atlas_core.timealign import UTC, ensure_utc, from_ns, iter_rollovers, ns
+from atlas.atlas_core.timealign import DEFAULT_ALIGNMENT_TZ, UTC, ensure_utc, from_ns, iter_rollovers, ns, zone
 from atlas.atlas_core.version import EVALUATOR_VERSION
 
 
@@ -42,6 +42,9 @@ class SimConfig:
     slippage_pips: Decimal = Decimal("0.1")
     adverse_cost_pips: Decimal | None = None
     fee_per_unit_side: Decimal = Decimal("0")
+    # Constant annual financing rates. They apply only to a tape that carries no
+    # financing schedule (hand-calculated fixtures). A tape prepared with the
+    # schedule of spec V2.0.4 is charged the schedule's rate for each date instead.
     financing_long_annual: Decimal = Decimal("0.06")
     financing_short_annual: Decimal = Decimal("0.02")
     margin_rate: Decimal = Decimal("0.02")
@@ -114,6 +117,11 @@ class ExecutionTape:
     complete: np.ndarray
     roll_ns: np.ndarray
     roll_mult: np.ndarray
+    # Financing charged at each rollover, in millionths a year, for a long and
+    # for a short (spec V2.0.4). None: the constant rates of SimConfig apply.
+    roll_long: np.ndarray | None = None
+    roll_short: np.ndarray | None = None
+    financing_id: str | None = None
 
     def __len__(self) -> int:
         return int(len(self.open_ns))
@@ -219,8 +227,6 @@ def _prepare_cfg(config: SimConfig) -> dict:
         adverse = (adverse_ticks * cost_num + cost_den - 1) // cost_den if adverse_ticks else 0
     fee_ticks = decimal_to_ticks(config.fee_per_unit_side, MONEY_SCALE)
     fee_side = (fee_ticks * cost_num + cost_den - 1) // cost_den if fee_ticks else 0
-    long_num, long_den = annual_rate_ratio(config.financing_long_annual)
-    short_num, short_den = annual_rate_ratio(config.financing_short_annual)
     equity = decimal_to_ticks(config.starting_equity, MONEY_SCALE)
     peak = equity if config.starting_peak is None else decimal_to_ticks(config.starting_peak, MONEY_SCALE)
     return {
@@ -231,10 +237,8 @@ def _prepare_cfg(config: SimConfig) -> dict:
         "slippage": slip,
         "adverse": adverse,
         "fee_side": fee_side,
-        "long_num": long_num,
-        "long_den": long_den,
-        "short_num": short_num,
-        "short_den": short_den,
+        # The annual rates themselves travel with the rollovers (`roll_long`, `roll_short`), in millionths.
+        "rate_den": RATE_DEN,
         "margin_micros": fraction_micros(config.margin_rate),
         "max_margin_micros": fraction_micros(config.max_margin_fraction),
         "cost_num": cost_num,
@@ -266,8 +270,13 @@ def _drawdown(equity_ticks, initial: int) -> Decimal:
     return max(Decimal(int(top) - int(low)) / Decimal(int(top)) for top, low in pairs.tolist())
 
 
-def prepare_tape(candles: pd.DataFrame) -> ExecutionTape:
-    """Validate a candle frame and convert it to kernel arrays."""
+def prepare_tape(candles: pd.DataFrame, financing: FinancingSchedule | None = None, instrument: str = EXECUTION_INSTRUMENT) -> ExecutionTape:
+    """Validate a candle frame and convert it to kernel arrays.
+
+    With a financing schedule, every rollover carries that pair's long and
+    short rate for its New York date (spec V2.0.4). Without one the tape
+    carries no rates and `simulate` charges the constant rates of its config.
+    """
     frame = candles
     if frame.empty:
         raise ValueError("execution tape is empty")
@@ -281,6 +290,12 @@ def prepare_tape(candles: pd.DataFrame) -> ExecutionTape:
     start = frame["open_time"].iloc[0] - timedelta(days=3)
     end = frame["close_time"].iloc[-1] + timedelta(days=3)
     rolls = list(iter_rollovers(start, end))
+    roll_long = roll_short = financing_id = None
+    if financing is not None:
+        new_york = zone(DEFAULT_ALIGNMENT_TZ)
+        roll_days = [day_number(instant.astimezone(new_york).date()) for instant, _ in rolls]
+        roll_long, roll_short = financing.rates_at(roll_days, instrument)
+        financing_id = financing.identity
     return ExecutionTape(
         open_ns=_ns_array(frame["open_time"]),
         close_ns=_ns_array(frame["close_time"]),
@@ -297,6 +312,9 @@ def prepare_tape(candles: pd.DataFrame) -> ExecutionTape:
         complete=_flag(frame, "complete", 1),
         roll_ns=np.asarray([ns(item[0]) for item in rolls], dtype=np.int64),
         roll_mult=np.asarray([item[1] for item in rolls], dtype=np.int64),
+        roll_long=roll_long,
+        roll_short=roll_short,
+        financing_id=financing_id,
     )
 
 
@@ -365,6 +383,12 @@ def simulate(candles, intents, config: SimConfig | None = None, engine: str = "r
         decision_times.append(decision)
 
     cfg = _prepare_cfg(config)
+    if tape.roll_long is None or tape.roll_short is None:
+        # No schedule on the tape: the constant rates of the config on every rollover.
+        roll_long = np.full(len(tape.roll_ns), annual_rate_millionths(config.financing_long_annual), dtype=np.int64)
+        roll_short = np.full(len(tape.roll_ns), annual_rate_millionths(config.financing_short_annual), dtype=np.int64)
+    else:
+        roll_long, roll_short = tape.roll_long, tape.roll_short
     arrays = dict(
         open_ns=open_ns,
         close_ns=tape.close_ns,
@@ -388,6 +412,8 @@ def simulate(candles, intents, config: SimConfig | None = None, engine: str = "r
         origin_index=np.asarray(origin_index, dtype=np.int64),
         roll_ns=tape.roll_ns,
         roll_mult=tape.roll_mult,
+        roll_long=roll_long,
+        roll_short=roll_short,
         cfg=cfg,
     )
     if engine == "numba":

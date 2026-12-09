@@ -154,13 +154,16 @@ def test_the_models_signals_are_a_block_only_the_screen_of_a_trained_model_uses(
     assert signal_directions("model_z", {"model": 2, "sigmas": 30}, frame).tolist() == [0, 0, 0, 0, 0, -1]
     assert not signal_directions("model_z", {"model": 0, "sigmas": 10}, frame).any()
     # The variants the screen judges carry the exit their model was trained for.
-    variants = model_candidates("GBP_USD", "M15")
+    # V2.0.2: only the euro is simulated, so a model's variants cannot be built for a support pair.
+    with pytest.raises(ValueError):
+        model_candidates("GBP_USD", "M15")
+    variants = model_candidates("EUR_USD", "M15")
     assert len(variants) == len(LABELS) * len(THRESHOLDS) == 20 and len({v["candidate_hash"] for v in variants}) == len(variants)
     assert [v["family"] for v in variants] == ["model"] * 10 + ["model_z"] * 10 and {v["params"].get("sigmas") for v in variants[10:]} == {10, 15, 20, 25, 30}
     assert (variants[10]["stop_pips"], variants[10]["hold"], variants[15]["stop_pips"], variants[15]["hold"]) == (90, 1440, 120, 2880)
     for variant in variants:
         label = LABELS[variant["params"]["model"]]
-        assert (variant["stop_pips"], variant["reward_risk"], variant["hold"], variant["instrument"]) == (label["stop_pips"], label["reward_risk"], label["hold"], "GBP_USD")
+        assert (variant["stop_pips"], variant["reward_risk"], variant["hold"], variant["instrument"]) == (label["stop_pips"], label["reward_risk"], label["hold"], "EUR_USD")
 
 
 def test_predictions_are_matched_to_bars_by_their_close_and_then_traded(tmp_path):

@@ -121,10 +121,13 @@ def test_no_new_block_uses_a_later_bar(family, params):
 
 @pytest.fixture(scope="module")
 def pair_contexts():
-    """A rising euro market and a rising pound market, three periods each, with M15 and H1 bars."""
+    """A rising euro market, three periods, with M5 and H1 bars.
+
+    V2.0.2: this held a pound market too, when the loop took two pairs in turn. Only the euro is simulated now.
+    """
     periods = tuple(Fold(f"s{year}", _dt(year, 1, 31, 23, 59, 59), _dt(year, 2, 1), _dt(year, 3, 28, 23, 59, 59)) for year in (2019, 2020, 2021))
     built = {}
-    for instrument, seed in (("EUR_USD", 60), ("GBP_USD", 160)):
+    for instrument, seed in (("EUR_USD", 60),):
         tape = pd.concat([_tape(seed + index, 85 * 288, _dt(year, 1, 10), drift=1) for index, year in enumerate((2019, 2020, 2021))], ignore_index=True)
         built[instrument] = DiscoveryContext({"M5": tape, "H1": _hourly(tape)}, tape, m1=_m1_of(tape), folds=periods, instrument=instrument)
     return built
@@ -180,23 +183,20 @@ def test_a_stop_sized_to_the_recent_range(pair_contexts):
     assert parse_idea(reply.replace('"H1"', '"M5"')) is None
 
 
-def test_the_loop_takes_the_pairs_in_turn_and_carries_what_passes(pair_contexts, tmp_path, monkeypatch):
+def test_the_loop_runs_every_turn_on_the_euro_and_carries_nothing(pair_contexts, tmp_path, monkeypatch):
+    # V2.0.2: the loop took EUR_USD and GBP_USD in turn and carried what passed on one to the other (V1.5.15).
+    # GBP_USD is a support pair now, so every turn is the euro's and nothing is carried.
+    assert autoscreen.LOOP_INSTRUMENTS == ("EUR_USD",)
     monkeypatch.setattr(autoscreen, "backlog_ideas", lambda: [("morning", "Buy every morning in the rising test markets, to see the loop run.", lambda: [_clock(8, 1), _clock(8, 0)])])
     said = []
     summary = run_auto(None, out_dir=tmp_path, max_ideas=2, transport=None, contexts=pair_contexts, use_sampler=False, say=said.append)
     lines = [json.loads(line) for line in (tmp_path / "auto_index.jsonl").read_text(encoding="utf-8").splitlines()]
-    # The written idea runs on the euro and passes; what passed is carried to the pound at once; then the written
-    # idea runs on the pound, where only the variant not already carried is new.
-    assert [(line["origin"], line["instrument"], line["name"].split("_")[0], line["variants"]) for line in lines] == [
-        ("backlog", "EUR_USD", "morning", 2),
-        ("crosspair", "GBP_USD", "carried", 1),
-        ("backlog", "GBP_USD", "morning", 1),
-    ]
-    assert lines[0]["passed"] == 1 and lines[1]["passed"] == 1 and lines[1]["seq"] == -1 and lines[2]["name"] == "morning_gbp_usd"
-    assert summary["by_origin"] == {"backlog": 2, "model": 0, "sampler": 0, "refine": 0, "crosspair": 1}
-    assert lines[0]["best_r"] > 0 and lines[2]["best_r"] < 0                   # the selling variant alone, on the pound
+    # The written idea runs on the euro and its buying variant passes. There is no second pair to run it on.
+    assert [(line["origin"], line["instrument"], line["name"], line["variants"]) for line in lines] == [("backlog", "EUR_USD", "morning", 2)]
+    assert lines[0]["passed"] == 1 and lines[0]["seq"] == 0 and lines[0]["best_r"] > 0
+    assert summary["by_origin"] == {"backlog": 1, "model": 0, "sampler": 0, "refine": 0, "crosspair": 0}
 
-    # After the written ideas the pairs take blocks of turns.
+    # After the written ideas every turn is still the euro's.
     seen = []
 
     def sample(seq, seed=17, known=frozenset(), instrument="EUR_USD"):
@@ -207,18 +207,17 @@ def test_the_loop_takes_the_pairs_in_turn_and_carries_what_passes(pair_contexts,
     monkeypatch.setattr(autoscreen, "refined_idea", lambda seq, out_dir, known=frozenset(), seed=17, instrument="EUR_USD": None)
     run_auto(None, out_dir=tmp_path, max_ideas=2 * PAIR_BLOCK, transport=None, contexts=pair_contexts, say=said.append)
     turns = dict(seen)
-    assert sorted(turns) == list(range(2, 2 + 2 * PAIR_BLOCK))
-    assert all(turns[seq] == ("EUR_USD", "GBP_USD")[(seq // PAIR_BLOCK) % 2] for seq in turns)
-    assert {turns[seq] for seq in turns} == {"EUR_USD", "GBP_USD"}
+    assert sorted(turns) == list(range(1, 1 + 2 * PAIR_BLOCK))
+    assert {turns[seq] for seq in turns} == {"EUR_USD"}
 
     # The scoreboard counts every judged variant once, under each of its blocks.
     board = {row["block"]: row for row in block_scoreboard(tmp_path)}
     clock = board["clock"]
-    assert set(board) == {"clock"} and clock["judged"] == 4 + 2 * PAIR_BLOCK
-    assert clock["frequent"] == clock["judged"] and 2 <= clock["frequent_and_paying"] < clock["judged"]   # daily trades; buying pays, selling does not
+    assert set(board) == {"clock"} and clock["judged"] == 2 + 2 * PAIR_BLOCK
+    assert clock["frequent"] == clock["judged"] and 1 <= clock["frequent_and_paying"] < clock["judged"]   # daily trades; buying pays, selling does not
     assert clock["best_r_per_month_frequent"] > 0 and clock["best_t"] > 3
     table = dashboard._scoreboard(list(board.values()))
     assert "Building blocks" in table and "<td>clock</td>" in table and "profitable per trade" in table
     assert dashboard._scoreboard([]) == ""
     page = dashboard._screen_block(dashboard.load_screen(tmp_path))
-    assert "<th>Pair</th>" in page and "GBP/USD" in page and "EUR/USD" in page and "same settings on another pair" in page
+    assert "<th>Pair</th>" in page and "EUR/USD" in page and "GBP/USD" not in page

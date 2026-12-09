@@ -482,7 +482,9 @@ def test_notebook_copies_with_progress_before_unzip_and_never_reinstalls_colab_p
     assert "subprocess" not in unpack
     # Colab keeps its own results. It never opens a SQLite ledger and never reads M1 or a later year.
     assert ".sqlite" not in code
-    assert "research ml" in code and "research local" not in code
+    # Spec V2.0.18: the notebook starts the machine learning engine's training run (`research learn`) in place of the legacy
+    # baseline runner (`research ml`). As before, it starts no local search and no engine that writes this computer's records.
+    assert "research learn" in code and "research local" not in code and "research discover" not in code
 
 
 # ----- report page -----------------------------------------------------------

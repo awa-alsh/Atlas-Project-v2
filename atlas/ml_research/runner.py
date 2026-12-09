@@ -102,11 +102,11 @@ def _state_path(out_dir: Path) -> Path:
     return out_dir / "state.json"
 
 
-def _identity() -> dict:
-    return {"evaluator": EVALUATOR_VERSION, "objective": OBJECTIVE_ID, "cost_model": cost_model_id(DISCOVERY_CONFIG)}
+def _identity(financing=None) -> dict:
+    return {"evaluator": EVALUATOR_VERSION, "objective": OBJECTIVE_ID, "cost_model": cost_model_id(DISCOVERY_CONFIG, financing)}
 
 
-def _load_state(out_dir: Path, resume: bool) -> dict:
+def _load_state(out_dir: Path, resume: bool, financing=None) -> dict:
     """Completed fold results of this evaluator. A checkpoint from other rules is set aside, not mixed in and not deleted."""
     path = _state_path(out_dir)
     if not path.exists():
@@ -115,7 +115,7 @@ def _load_state(out_dir: Path, resume: bool) -> dict:
         state = load_checkpoint(path)
     except (ValueError, FileNotFoundError):
         state = None
-    same_rules = isinstance(state, dict) and isinstance(state.get("completed"), dict) and all(state.get(key) == value for key, value in _identity().items())
+    same_rules = isinstance(state, dict) and isinstance(state.get("completed"), dict) and all(state.get(key) == value for key, value in _identity(financing).items())
     if same_rules and resume:
         return state["completed"]
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
@@ -128,8 +128,8 @@ def _load_state(out_dir: Path, resume: bool) -> dict:
     return {}
 
 
-def _remember(out_dir: Path, done: dict) -> None:
-    save_checkpoint(_state_path(out_dir), {"completed": done, **_identity()})
+def _remember(out_dir: Path, done: dict, financing=None) -> None:
+    save_checkpoint(_state_path(out_dir), {"completed": done, **_identity(financing)})
 
 
 def _fold_from_row(row: dict) -> FoldMetrics:
@@ -148,11 +148,13 @@ def _fold_from_row(row: dict) -> FoldMetrics:
     )
 
 
-def run_ml_from_tape(tape: pd.DataFrame, out_dir: Path, *, minutes: int, resume: bool, m1=None) -> dict:
+def run_ml_from_tape(tape: pd.DataFrame, out_dir: Path, *, minutes: int, resume: bool, m1=None, financing=None) -> dict:
     """Train and score every model on `tape`. `m1` is the EUR_USD M1 stop index, when it is available.
 
     Without M1 the stop check cannot run, so no model can be reported as
     qualified; its score is still recorded for a later local re-evaluation.
+    `financing` is the schedule of spec V2.0.4 that the test windows are charged
+    under; `run_ml` always passes it. Labels do not include financing.
     """
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -165,7 +167,7 @@ def run_ml_from_tape(tape: pd.DataFrame, out_dir: Path, *, minutes: int, resume:
     decision_ns = whole_tape.close_ns
     labels: dict[str, dict] = {}
     fold_tapes: dict[str, object] = {}
-    done = _load_state(out_dir, resume)
+    done = _load_state(out_dir, resume, financing)
     deadline = time.monotonic() + max(minutes, 1) * 60
     config = DISCOVERY_CONFIG
     evaluated = 0
@@ -193,7 +195,7 @@ def run_ml_from_tape(tape: pd.DataFrame, out_dir: Path, *, minutes: int, resume:
                 row = {"trial_id": trial_id, "model": model_name, "fold": fold.fold_id, "applicable": False, "reason": "not_enough_rows"}
                 done[trial_id] = row
                 rows.append(row)
-                _remember(out_dir, done)
+                _remember(out_dir, done, financing)
                 continue
             model = _fit_model(model_name, features[train], edge[train])
             threshold = calibrate_side_threshold(model.predict(features[train]), outcome["long_r"][train], outcome["short_r"][train])
@@ -204,7 +206,7 @@ def run_ml_from_tape(tape: pd.DataFrame, out_dir: Path, *, minutes: int, resume:
             if fold.fold_id not in fold_tapes:
                 from atlas.local_research.discovery import _slice_fold
 
-                fold_tapes[fold.fold_id] = prepare_tape(_slice_fold(tape, fold.test_start, fold.test_end))
+                fold_tapes[fold.fold_id] = prepare_tape(_slice_fold(tape, fold.test_start, fold.test_end), financing)
             result = simulate(fold_tapes[fold.fold_id], intents, config, engine="numba")
             metrics = fold_metrics_from_result(fold.fold_id, result, eligible_months(None, fold.test_start, fold.test_end))
             check = None if m1 is None else verify_stops(result.trades, *m1)
@@ -233,7 +235,7 @@ def run_ml_from_tape(tape: pd.DataFrame, out_dir: Path, *, minutes: int, resume:
             done[trial_id] = row
             rows.append(row)
             evaluated += 1
-            _remember(out_dir, done)
+            _remember(out_dir, done, financing)
             print(f"{trial_id} trades={metrics.closed_trades} geo={metrics.geometric_monthly} dd={metrics.max_drawdown:.4f}", flush=True)
         if len(rows) < len(DEFAULT_FOLDS):
             continue
@@ -265,7 +267,7 @@ def run_ml_from_tape(tape: pd.DataFrame, out_dir: Path, *, minutes: int, resume:
         )
     choice = select_candidate(models)
     report = {
-        **_identity(),
+        **_identity(financing),
         "warning": DISCOVERY_SCORE_WARNING,
         "hypotheses": evaluated,
         "selection": NO_QUALIFIED_MODEL if choice.strategy_id is None else choice.strategy_id,
@@ -288,4 +290,6 @@ def run_ml(snapshot: Path, *, minutes: int, resume: bool, out_dir: Path | None =
     except FileNotFoundError:
         m1 = None
         print("EUR_USD M1 is not in this snapshot: the stop check cannot run here, so no model can be marked qualified", flush=True)
-    return run_ml_from_tape(tape, Path(out_dir) if out_dir is not None else Path("research") / "ml", minutes=minutes, resume=resume, m1=m1)
+    from atlas.atlas_core.policy import discovery_financing
+
+    return run_ml_from_tape(tape, Path(out_dir) if out_dir is not None else Path("research") / "ml", minutes=minutes, resume=resume, m1=m1, financing=discovery_financing())

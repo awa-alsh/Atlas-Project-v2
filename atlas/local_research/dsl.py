@@ -87,7 +87,20 @@ MODEL_FAMILIES = {
     "model": {"model": (0, 9), "threshold": (1, 60)},
     "model_z": {"model": (0, 9), "sigmas": (5, 40)},
 }
-ALL_FAMILIES = {**FAMILIES, **SCREEN_FAMILIES, **MODEL_FAMILIES}
+# A registered mathematical expression (spec V2.0.16, atlas/research_engine/expressions.py). `id` is the
+# first forty bits of the hash of the expression's canonical text, so the same expression has the same id
+# everywhere; the text itself is in the expression registry. The value is standardized over the last 500
+# completed bars and a signal is given where it is at least `k` tenths of a standard deviation from its
+# mean: with it when `follow` is 1, against it when 0. Only the research engine proposes it, and only for
+# an expression it has registered.
+#   pred: the stored out-of-sample predictions of a model trained by the research engine (spec V2.0.17,
+#   atlas/research_engine/learning.py). `id` is the first forty bits of the hash of the model's definition.
+#   A signal is given where the prediction is at least `k` tenths of its typical size from zero.
+EXPRESSION_FAMILIES = {
+    "expr": {"id": (0, 2**40 - 1), "k": (5, 40), "follow": (0, 1)},
+    "pred": {"id": (0, 2**40 - 1), "k": (5, 40), "follow": (0, 1)},
+}
+ALL_FAMILIES = {**FAMILIES, **SCREEN_FAMILIES, **MODEL_FAMILIES, **EXPRESSION_FAMILIES}
 
 # "both" takes longs and shorts. "long" and "short" drop the other side before
 # orders are thinned. Direction is a search dimension in section 7 of the spec.
@@ -479,6 +492,18 @@ def _directions(close: np.ndarray, family: str, params: dict, frame: pd.DataFram
         limit = float(params["threshold"]) * 1e-5
         out[residual > limit] = -1
         out[residual < -limit] = 1
+    elif family == "expr":
+        if frame is None:
+            return out
+        from atlas.research_engine.expressions import registered_signal
+
+        out = registered_signal(int(params["id"]), int(params["k"]), int(params["follow"]), frame)
+    elif family == "pred":
+        if frame is None or "close_time" not in frame.columns:
+            return out
+        from atlas.research_engine.learning import prediction_signal
+
+        out = prediction_signal(int(params["id"]), int(params["k"]), int(params["follow"]), frame)
     else:
         raise SpecError(family)
     return out

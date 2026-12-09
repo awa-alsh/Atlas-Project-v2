@@ -25,9 +25,9 @@ OBJECTIVE_ID = "eligible_month_geometric_v1"
 SCORE_TARGET = 0.01
 MAX_DRAWDOWN_GATE = 0.08
 # V1.5.1: closed trades needed in every calendar year of a test window.
-# Timeframes M5 to H4 need this many.
+# Timeframes M5 to H4 need this many, and no timeframe needs more (V2.0.3).
 MIN_TRADES_PER_YEAR = 10
-# A daily model needs one trade for every this many daily bars it may decide on.
+# A daily model needs one trade for every this many daily bars it may decide on, up to MIN_TRADES_PER_YEAR.
 DAILY_BARS_PER_TRADE = 7
 MIN_DISTINCT_YEARS = 3
 
@@ -46,15 +46,19 @@ def trade_floor(timeframe: str, eligible_bars: int) -> int:
     """Closed trades a candidate needs in one test year (spec V1.5.1).
 
     `eligible_bars` is the number of bars of the strategy timeframe on which the
-    candidate's calendar rule allows a decision in that year. A daily model
-    needs one trade per seven such bars: 3 for a month model, about 7 for a
-    weekday model. Faster timeframes need 10 whatever their bar count; a floor
-    that grew with speed would force trades without a signal.
+    candidate's calendar rule allows a decision in that year. Timeframes M5 to
+    H4 need 10 whatever their bar count; a floor that grew with speed would
+    force trades without a signal.
+
+    A daily model needs one trade per seven such bars and never more than 10
+    (spec V2.0.3): 3 for a month model, about 7 for a weekday model, 10 for a
+    model that may trade all year. Before V2.0.3 the last was about 39, which
+    no position held longer than a few days could reach.
     """
     if int(eligible_bars) <= 0:
         return 0
     if timeframe in ("D", "D1"):
-        return max(1, round(int(eligible_bars) / DAILY_BARS_PER_TRADE))
+        return min(MIN_TRADES_PER_YEAR, max(1, round(int(eligible_bars) / DAILY_BARS_PER_TRADE)))
     return MIN_TRADES_PER_YEAR
 
 

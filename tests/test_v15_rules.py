@@ -88,10 +88,11 @@ def test_trade_floor_depends_on_how_often_a_model_can_trade():
     # 5-minute to 4-hour models: 10 a year, whatever the number of bars.
     for timeframe in ("M5", "M15", "M30", "H1", "H4"):
         assert trade_floor(timeframe, 6000) == 10 and trade_floor(timeframe, 126) == 10
-    # Daily models: one trade for every seven bars they may decide on.
+    # Daily models: one trade for every seven bars they may decide on, and never more than the ten of the faster timeframes.
     assert [trade_floor("D", bars) for bars in (20, 21, 23)] == [3, 3, 3]  # a month model: 3 in its month
     assert trade_floor("D", 52) == 7  # a weekday model
-    assert trade_floor("D", 260) == 37  # a daily model that may trade every day: about 3 a month
+    # V2.0.3 (owner, 9 December 2026): a daily model that may trade every day needs 10. It was 37 under V1.5.1.
+    assert trade_floor("D", 260) == 10 and trade_floor("D", 274) == 10 and trade_floor("D", 70) == 10 and trade_floor("D", 63) == 9
     assert trade_floor("D", 2) == 1 and trade_floor("D1", 21) == 3
     # No bar to decide on, no requirement.
     assert trade_floor("D", 0) == 0 and trade_floor("M5", 0) == 0
@@ -206,10 +207,17 @@ def _write_snapshot(root: Path, tape: pd.DataFrame) -> None:
 @pytest.fixture(scope="module")
 def unseen(tmp_path_factory):
     """A snapshot from 10 December 2023 to 9 March 2024 and a scorer on it."""
+    from datetime import date
+
+    from financing_fixtures import make_schedule
+
     root = tmp_path_factory.mktemp("snapshot")
     _write_snapshot(root, _tape(77, 90 * 288, _dt(2023, 12, 10)))
     out = root / "validation"
-    return root, out, ValidationScorer.from_snapshot(root, ("M5",), out_dir=out)
+    # V2.0.4: a validation context is charged from a financing schedule. The test brings its own, so that it
+    # does not depend on the project's data folder.
+    schedule = make_schedule(tmp_path_factory.mktemp("financing"), date(2023, 11, 1), date(2024, 4, 30))
+    return root, out, ValidationScorer.from_snapshot(root, ("M5",), out_dir=out, financing=schedule)
 
 
 def _model(calendar, score, **exit_):

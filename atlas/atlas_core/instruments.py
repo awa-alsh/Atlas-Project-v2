@@ -7,6 +7,9 @@ from decimal import Decimal
 
 EXECUTION_INSTRUMENT = "EUR_USD"
 RESEARCH_INSTRUMENTS = ("EUR_USD", "GBP_USD", "EUR_GBP")
+# Spec V2.0.2: the only pair that is simulated and traded. The other two are support pairs.
+TRADED_INSTRUMENTS = (EXECUTION_INSTRUMENT,)
+SUPPORT_INSTRUMENTS = tuple(name for name in RESEARCH_INSTRUMENTS if name not in TRADED_INSTRUMENTS)
 # OANDA names the daily candle "D". V1.2 calls that timeframe D1.
 RESEARCH_TIMEFRAMES = ("M5", "M15", "M30", "H1", "H4", "D")
 ACQUISITION_TIMEFRAMES = ("M5", "M15", "M30", "H1", "H4", "D", "W")
@@ -83,16 +86,17 @@ def assert_known_instrument(name: str) -> None:
 
 
 def assert_simulated_instrument(instrument: str) -> str:
-    """Pairs the simulator may be run on (spec V1.5.8): those whose profit is already in US dollars.
+    """The pair that may be simulated and traded in research (spec V2.0.2): EUR_USD only.
 
-    EUR_USD and GBP_USD. EUR_GBP profit is in pounds; until its conversion at
-    GBP_USD is built into the simulator and tested it is refused, not approximated.
-    This is about simulation. Which pair may be sent to a broker is `quote_conversion_to_usd`.
+    GBP_USD and EUR_GBP are support pairs. Their candles feed signals and
+    features; no order, candidate, context, book member or validation run is
+    built on them. V1.5.8 had allowed simulated execution on GBP_USD; the owner
+    withdrew that on 9 December 2026. EUR_GBP was never simulated: its profit
+    is in pounds and no conversion is built.
     """
     assert_known_instrument(instrument)
-    quote = PROVISIONAL_METADATA[instrument]["quote_currency"]
-    if quote != "USD":
-        raise ValueError(f"{instrument} profit is in {quote}; its conversion to US dollars is not built, so it is not simulated")
+    if instrument not in TRADED_INSTRUMENTS:
+        raise ValueError(f"{instrument} is a support pair: it supplies signals and is not simulated or traded (spec V2.0.2)")
     return instrument
 
 

@@ -15,6 +15,11 @@ way round:
 
 Only pre-2024 candles are read. Nothing here opens the validation years, and
 nothing here knows a validation result.
+
+V2.0.7: "every variant screened so far" is N, the count of everything tried:
+each variant once per cost model it was judged under, plus every preliminary
+experiment recorded beside the screen log (`atlas.atlas_core.accounting`).
+The pass rule itself is unchanged.
 """
 
 from __future__ import annotations
@@ -31,6 +36,7 @@ from typing import Callable
 
 import numpy as np
 
+from atlas.atlas_core.accounting import SCREEN_LOG, research_count, screened_keys
 from atlas.atlas_core.metrics import expected_max_sharpe
 from atlas.atlas_core.policy import DISCOVERY_CONFIG
 from atlas.atlas_core.splits import Fold
@@ -55,7 +61,7 @@ SCREEN_FOLDS = (
 )
 STRESS_FACTOR = Decimal("1.5")
 DEFAULT_DIR = Path("research") / "screen"
-LOG_NAME = "screen_log.jsonl"
+LOG_NAME = SCREEN_LOG
 # An idea is a short list. A long one is a search, and a search is what failed.
 MAX_VARIANTS = 60
 
@@ -221,9 +227,12 @@ def stressed_context(context: DiscoveryContext) -> DiscoveryContext:
     return other
 
 
-def screen_idea(context: DiscoveryContext, candidates: list, *, already_screened: set = frozenset(), say=None, book_monthly: list | None = None) -> dict:
-    """Judge every variant of one idea. `already_screened` holds the ids of variants screened before, in any idea.
+def screen_idea(context: DiscoveryContext, candidates: list, *, already_screened: set = frozenset(), earlier_count: int | None = None, say=None, book_monthly: list | None = None) -> dict:
+    """Judge every variant of one idea.
 
+    `already_screened` holds the ids of variants screened before, in any idea, under this context's cost model.
+    `earlier_count` is N before this idea: everything screened under any cost model plus every recorded
+    preliminary experiment (spec V2.0.7). Left out, it is the size of `already_screened`.
     `book_monthly` is the current book's monthly returns on the same months; each judged variant's correlation with it is stored.
     """
     say = say if say is not None else (lambda line: None)
@@ -232,7 +241,12 @@ def screen_idea(context: DiscoveryContext, candidates: list, *, already_screened
         raise ValueError("an idea lists the same variant twice")
     if not 0 < len(candidates) <= MAX_VARIANTS:
         raise ValueError(f"an idea has 1 to {MAX_VARIANTS} variants")
-    count = len(set(already_screened) | set(hashes))
+    known = set(already_screened)
+    earlier = len(known) if earlier_count is None else int(earlier_count)
+    if earlier < len(known):
+        raise ValueError("the count of everything tried cannot be smaller than the variants already screened")
+    # Every variant of this idea that is new under this cost model is one more try. The hurdle is for all of them.
+    count = earlier + sum(1 for digest in hashes if digest not in known)
     hurdle = luck_hurdle(count)
     periods = len(context.folds)
     stressed = None
@@ -266,25 +280,28 @@ def screen_idea(context: DiscoveryContext, candidates: list, *, already_screened
     }
 
 
-def screened_hashes(log_path: Path) -> set:
-    """Ids of every variant screened so far, in any idea."""
-    log_path = Path(log_path)
-    if not log_path.exists():
-        return set()
-    found = set()
-    for line in log_path.read_text(encoding="utf-8").splitlines():
-        if line.strip():
-            found.add(json.loads(line)["candidate_hash"])
-    return found
+def screened_hashes(log_path: Path, cost_model: str | None = None) -> set:
+    """Ids of every variant screened so far, in any idea.
+
+    With `cost_model`, only those judged under that cost model: a variant judged
+    under an earlier cost model may be judged once more under the current one,
+    and that second look is counted (spec V2.0.7).
+    """
+    keys = screened_keys(Path(log_path))
+    return {digest for digest, model in keys if cost_model is None or model == cost_model}
 
 
 def screen_and_record(context: DiscoveryContext, name: str, reason: str, candidates: list, out_dir: Path = DEFAULT_DIR, say=None) -> dict:
-    """Screen one idea, write its report, and add its variants to the count of everything screened."""
+    """Screen one idea, write its report, and add its variants to the count of everything tried.
+
+    N for the luck hurdle is `research_count(out_dir)`: every (variant, cost model) in the screen log
+    plus every preliminary experiment recorded in the same folder (spec V2.0.7).
+    """
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     log_path = out_dir / LOG_NAME
-    before = screened_hashes(log_path)
-    result = screen_idea(context, candidates, already_screened=before, say=say, book_monthly=book_monthly_returns(out_dir))
+    before = screened_hashes(log_path, context.cost_model)
+    result = screen_idea(context, candidates, already_screened=before, earlier_count=research_count(out_dir), say=say, book_monthly=book_monthly_returns(out_dir))
     stamp = datetime.now(UTC).isoformat()
     body = {
         "idea": name,
@@ -303,7 +320,7 @@ def screen_and_record(context: DiscoveryContext, name: str, reason: str, candida
     with log_path.open("a", encoding="utf-8") as handle:
         for row in result["variants"]:
             if row["candidate_hash"] not in before:
-                handle.write(json.dumps({"utc": stamp, "idea": name, "candidate_hash": row["candidate_hash"], "t": row["t"], "score": row["score"], "passed": row["passed"]}) + "\n")
+                handle.write(json.dumps({"utc": stamp, "idea": name, "candidate_hash": row["candidate_hash"], "t": row["t"], "score": row["score"], "passed": row["passed"], "cost_model": context.cost_model}) + "\n")
     return body
 
 

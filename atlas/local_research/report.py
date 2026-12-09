@@ -120,7 +120,8 @@ class ReportBuilder:
         self.context = DiscoveryContext.from_snapshot(Path(parquet_root), timeframes=timeframes)
         config = self.context.config
         self.without_slippage = self.context.variant(config=replace(config, slippage_pips=Decimal("0")))
-        self.without_financing = self.context.variant(config=replace(config, financing_long_annual=Decimal("0"), financing_short_annual=Decimal("0")))
+        # The schedule is taken off the tapes and the constant rates set to zero: no financing at all.
+        self.without_financing = self.context.variant(config=replace(config, financing_long_annual=Decimal("0"), financing_short_annual=Decimal("0")), drop_financing=True)
         self.at_mid = self.context.variant(transform=mid_quotes)
         self.halted = self.context.variant(config=replace(config, max_drawdown=SimConfig().max_drawdown))
         self.stressed = {}

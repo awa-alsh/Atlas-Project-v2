@@ -1,0 +1,228 @@
+"""Read-only OANDA v20 candle client.
+
+The documented account-scoped route and the instrument route share query
+parameters. This client calls GET /v3/instruments/{instrument}/candles, which
+is the route named by the V1.1 specification and still present in the v20
+OpenAPI. It has no order method. Count is never combined with both from and to.
+"""
+
+from __future__ import annotations
+
+import json
+import random
+import time
+from dataclasses import dataclass
+from urllib.parse import urlencode
+
+from atlas.secrets import redact
+
+PRACTICE_HOST = "https://api-fxpractice.oanda.com"
+MAX_CANDLES = 5000
+ORDER_PATH_MARKERS = ("/orders", "/positions", "/trades")
+
+
+class OandaError(RuntimeError):
+    pass
+
+
+class AuthFailure(OandaError):
+    pass
+
+
+class PaginationStall(OandaError):
+    pass
+
+
+@dataclass
+class HttpResponse:
+    status: int
+    body: bytes
+    headers: dict
+
+
+class RequestsTransport:
+    def __init__(self, session=None):
+        import requests
+
+        self.session = session or requests.Session()
+
+    def send(self, method, url, headers, params, timeout):
+        response = self.session.request(method, url, headers=headers, params=params, timeout=timeout)
+        return HttpResponse(response.status_code, response.content, {k: v for k, v in response.headers.items()})
+
+
+class OandaClient:
+    def __init__(self, token: str, host: str = PRACTICE_HOST, transport=None, sleep=time.sleep, rng=None, max_attempts: int = 6):
+        if not token or not str(token).strip():
+            raise AuthFailure("OANDA token is missing")
+        self._token = str(token).strip()
+        self.host = host.rstrip("/")
+        self.transport = transport or RequestsTransport()
+        self.sleep = sleep
+        self.rng = rng or random.Random(0)
+        self.max_attempts = max_attempts
+
+    def _headers(self) -> dict:
+        return {"Authorization": f"Bearer {self._token}", "Accept-Datetime-Format": "RFC3339"}
+
+    def _request(self, method: str, path: str, params: dict | None = None) -> dict:
+        if any(marker in path for marker in ORDER_PATH_MARKERS):
+            raise OandaError("order, position and trade endpoints are not implemented")
+        url = self.host + path
+        delay = 0.5
+        last_status = None
+        for attempt in range(self.max_attempts):
+            try:
+                response = self.transport.send(method, url, self._headers(), params or {}, (5, 30))
+            except (TimeoutError, ConnectionError, OSError):
+                if attempt + 1 == self.max_attempts:
+                    raise OandaError("OANDA request failed after retries") from None
+                self.sleep(delay + self.rng.random() * 0.25)
+                delay = min(60.0, delay * 2)
+                continue
+            last_status = response.status
+            if response.status in (401, 403):
+                raise AuthFailure(f"OANDA authentication failed with status {response.status}")
+            if response.status == 429 or response.status >= 500:
+                if attempt + 1 == self.max_attempts:
+                    raise OandaError(f"OANDA request failed with status {response.status}")
+                retry_after = _retry_after(response.headers)
+                wait = max(delay, retry_after if retry_after is not None else delay)
+                self.sleep(wait + self.rng.random() * 0.05)
+                delay = min(60.0, delay * 2)
+                continue
+            if response.status != 200:
+                raise OandaError(f"OANDA request failed with status {response.status}")
+            try:
+                return json.loads(response.body.decode("utf-8"))
+            except json.JSONDecodeError as exc:
+                raise OandaError("OANDA returned a non-JSON body") from exc
+        raise OandaError(f"OANDA request failed with status {last_status}")
+
+    def get_candles(self, instrument: str, params: dict) -> dict:
+        if params.get("count") and params.get("from") and params.get("to"):
+            raise OandaError("count cannot be combined with both from and to")
+        if params.get("count") and int(params["count"]) > MAX_CANDLES:
+            raise OandaError("candle count exceeds the documented limit of 5000")
+        safe = {k: v for k, v in params.items() if v is not None}
+        return self._request("GET", f"/v3/instruments/{instrument}/candles", safe)
+
+    def get_account_instruments(self, account_id: str, instruments: list[str]) -> dict:
+        if not account_id:
+            raise OandaError("account id is required for instrument metadata")
+        joined = ",".join(instruments)
+        return self._request("GET", f"/v3/accounts/{account_id}/instruments", {"instruments": joined})
+
+    def redact(self, text: str) -> str:
+        return redact(text, [self._token])
+
+
+def _retry_after(headers: dict):
+    if not headers:
+        return None
+    raw = None
+    for key, value in headers.items():
+        if str(key).lower() == "retry-after":
+            raw = value
+            break
+    if raw is None:
+        return None
+    try:
+        return float(raw)
+    except (TypeError, ValueError):
+        return None
+
+
+def iter_candle_pages(client: OandaClient, instrument: str, granularity: str, start, end, *, page_limit: int = MAX_CANDLES, daily_alignment: int = 17, alignment_timezone: str = "America/New_York", weekly_alignment: str = "Friday"):
+    """Page with from+count. includeFirst is false after the first page.
+
+    `to` is not sent together with count. Candles at or after `end` are dropped
+    by the caller side of this generator. A page that does not advance the
+    cursor raises PaginationStall instead of looping.
+    """
+    from atlas.atlas_core.timealign import ensure_utc, format_oanda_time, parse_oanda_time
+
+    if page_limit < 1 or page_limit > MAX_CANDLES:
+        raise OandaError("page_limit must be in 1..5000")
+    cursor = ensure_utc(start)
+    stop = ensure_utc(end)
+    include_first = True
+    while cursor < stop:
+        params = {
+            "price": "MBA",
+            "granularity": granularity,
+            "from": format_oanda_time(cursor),
+            "count": page_limit,
+            "smooth": "false",
+            "includeFirst": "true" if include_first else "false",
+            "dailyAlignment": daily_alignment,
+            "alignmentTimezone": alignment_timezone,
+            "weeklyAlignment": weekly_alignment,
+        }
+        payload = client.get_candles(instrument, params)
+        candles = payload.get("candles") or []
+        parsed = []
+        for candle in candles:
+            opened = parse_oanda_time(candle["time"])
+            if opened >= stop:
+                continue
+            if opened < cursor or (opened == cursor and not include_first):
+                continue
+            parsed.append((opened, candle))
+        if not parsed:
+            # OANDA returns an empty list at the end of history. A non-empty
+            # body that does not move the cursor is a stalled page.
+            if not candles or all(parse_oanda_time(candle["time"]) >= stop for candle in candles):
+                return
+            raise PaginationStall(f"{instrument} {granularity} pagination did not advance")
+        new_cursor = parsed[-1][0]
+        if not include_first and new_cursor <= cursor:
+            raise PaginationStall(f"{instrument} {granularity} pagination did not advance")
+        yield {
+            "instrument": instrument,
+            "granularity": granularity,
+            "request": {k: v for k, v in params.items()},
+            "candles": [row[1] for row in parsed],
+            "from": cursor,
+            "last": new_cursor,
+        }
+        # A short page is not the end. includeFirst=false often returns
+        # count-1 candles because the boundary candle was omitted.
+        if new_cursor >= stop:
+            return
+        cursor = new_cursor
+        include_first = False
+
+
+def probe_earliest(client: OandaClient, instrument: str, granularity: str, floor, ceiling):
+    """Binary-search the first non-empty candle. Does not invent a start date."""
+    from atlas.atlas_core.timealign import ensure_utc, format_oanda_time, parse_oanda_time
+
+    lo = ensure_utc(floor)
+    hi = ensure_utc(ceiling)
+    found = None
+    for _ in range(24):
+        if (hi - lo).total_seconds() <= 3600:
+            break
+        mid = lo + (hi - lo) / 2
+        payload = client.get_candles(
+            instrument,
+            {
+                "price": "MBA",
+                "granularity": granularity,
+                "from": format_oanda_time(mid),
+                "count": 1,
+                "smooth": "false",
+                "includeFirst": "true",
+                "dailyAlignment": 17,
+                "alignmentTimezone": "America/New_York",
+                "weeklyAlignment": "Friday",
+            },
+        )
+        candles = payload.get("candles") or []
+        if candles:
+            found = parse_oanda_time(candles[0]["time"])
+            hi = mid
+        else:
+            lo = mid
+    return found

@@ -1,0 +1,173 @@
+# Research configuration for spec V2.0 / evaluator 2.0.0 (9 December 2026).
+# This file documents what the code pins. The code reads its own constants
+# (atlas/atlas_core/policy.py, metrics.py, financing.py, instruments.py, accounting.py,
+# protected.py, atlas/local_research/screen.py) and tests assert them.
+# Everything not listed here is as in v1_5.yaml.
+schema_version: "1.1"
+evaluator_version: "2.0.0"
+spec_version: "2.0"
+
+instruments:                       # V2.0.2
+  traded: [EUR_USD]                # the only pair that is simulated, screened, validated or put in the book
+  support: [GBP_USD, EUR_GBP]      # candles feed signals and features; nothing is simulated on them
+  previous: V1.5.8 allowed simulated execution on GBP_USD; its 926 screened variants stay in N
+
+discovery_cost_model:              # V2.0.4
+  execution_tape: EUR_USD M5 bid/ask (OANDA native candles)
+  starting_equity: "10000"
+  risk_fraction: "0.0025"
+  slippage_pips: "0.1"
+  fee_per_unit_side: "0"
+  financing:
+    rule: the schedule's rate for the rollover's New York date and the position's side
+    charged: each weekday 17:00 New York, three days on Wednesday, on units x entry price / 365
+    schedule: data/financing/rebuilt/financing_schedule.csv
+    schedule_identity: dc2532fe88e0fd2ddad05c3d5fcaf31f3460cff07d533efb897c80ed467320ea   # rows 2009-01-03 to 2023-12-31
+    method: long = -(quote overnight - base overnight) - fee - margin; short = +(quote overnight - base overnight) - fee - margin
+    fee_per_side_percent: "1.00"   # OANDA's published average admin fee for these pairs (US and UK divisions)
+    margin_per_side_percent: "0.75"
+    credits: none                  # a positive rate is set to zero
+    overnight_rates:
+      USD: effective federal funds rate (FRED DFF)
+      GBP: SONIA (FRED IUDSOIA)
+      EUR: EONIA to 2019-09-30, euro short-term rate from 2019-10-01 (ECB Data Portal)
+    discovery_reads_rows_through: 2023-12-31
+    built_by: scripts/rebuild_financing.py
+    tested_against: data/financing/oanda_published/division4_group1 (OANDA Europe, 2025-12-10 to 2026-12-08)
+  constant_rates_without_a_schedule: {long: "0.06", short: "0.02"}   # hand-calculated fixtures only
+  cost_model_id: 4b56529961772ddb
+  cost_model_id_before_v2_0: e4de7bde797ec698
+  entry_halt_drawdown: "1"
+  entry_policy: full_path
+
+evidence_floor:                    # V2.0.3; below it a candidate has no score
+  m5_to_h4_min_closed_trades_per_test_year: 10
+  daily: one trade per seven eligible daily bars, never more than 10
+  daily_examples: {month_slice: 3, weekday_slice: 7, all_year: 10}
+  previous_all_year_daily: about 39
+
+qualification:                     # unchanged from V1.3.3 and V1.5.6
+  positive_eligible_month_geometric_per_period: true
+  max_drawdown: "0.08"
+  min_distinct_decision_years: 3
+  m1_stop_unresolved_max: 0
+  luck_hurdle: monthly t >= sqrt(2 ln N)
+  stress: positive in every period at 1.5x costs
+
+experiment_accounting:             # V2.0.7
+  N: (variant, cost model) pairs in research/screen/screen_log.jsonl plus lines of research/screen/experiments.jsonl
+  kinds: [relationship_test, expression, feature_selection, model_selection, hyperparameter, threshold, horizon, allocation]
+  append_only: true
+  rejudging: a variant judged under an earlier cost model may be judged once under the current one; it is counted again
+  N_at_end_of_phase_2: 3929        # the current figure is in research/engine/status.json
+
+protected_infrastructure:          # V2.0.9
+  list: atlas/atlas_core/protected.py
+  autonomous_components_write_only_under: research/sandbox
+
+screen:                            # V1.5.6, unchanged
+  periods: [2011-2016, 2017-2020, 2021-2023]
+  max_variants_per_idea: 60
+
+idea_loop:                         # V1.5.7 as amended by V2.0.14
+  status: stopped (stop files in research/screen); replaced as the unattended process by the research engine below
+  pairs: [EUR_USD]
+  model: qwen3.5:9b
+  frequency_target: none           # V2.0.10; the scoreboard's 15 trades a month is a description
+
+horizons:                          # V2.0.10; research categories, not restrictions
+  intraday: {signals: M5 to H1, hold: minutes to 8 hours}
+  short_swing: {signals: H1 to H4, hold: 8 to 48 hours}
+  swing: {signals: H4 to D, hold: 2 to 5 trading days}
+  extended_swing: {signals: D, hold: 5 to 10 trading days or longer}
+  hold_grid_minutes: [30, 60, 120, 240, 480, 960, 1440, 2880, 5760, 7200, 14400]   # the last two added by V2.0.16
+  stop_grid_pips: [5, 8, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240, 360]            # the last three added by V2.0.16
+  execution_tail_days: 16          # was 8; a hold of 14,400 minutes opened on a window's last day can finish
+
+research_engine:                   # V2.0.16; constants live in atlas/research_engine/
+  command: python -m atlas research discover --data data/snapshot
+  watchdog: scripts/overnight_watchdog.ps1 -Mode engine
+  stop_files: [research/engine/STOP, research/engine/STOP_WATCHDOG]
+  report: research/engine/REPORT.md
+  memory: research/memory
+  expression_language: {features: 13, functions: 8, standardizing_window_bars: 500}
+  signal_thresholds_tenths_of_sd: [10, 15, 20]
+  relationship_test:
+    outcome: mid-price move over the hold, from the next M5 open
+    estimated_cost: half the spread at each end + 0.2 pips slippage + the schedule's financing for the nights held
+    counted_as: relationship_test, one per definition
+  promotion:                       # all three, or no strategy is built
+    min_signals_per_period: 30
+    positive_after_costs_in_every_period: true
+    min_pooled_t_after_costs: 2.0
+  strategy_variants_per_promotion: 2   # wide stop with a 3:1 target, tight stop with a 2:1 target
+  stops_by_hold_pips:              # hold minutes: [wide, tight]
+    {30: [15, 8], 60: [20, 10], 120: [30, 15], 240: [45, 20], 480: [60, 30], 960: [90, 45], 1440: [120, 60],
+     2880: [180, 90], 5760: [240, 120], 7200: [240, 120], 14400: [360, 180]}
+  sources:
+    catalog: 83 written claims, 59 of them held longer than eight hours
+    language_model: {name: qwen3.5:9b, host: 127.0.0.1, every_turns: 3, gives_up_after_failures: 3}
+    sampler: {every_turns: 4}
+  max_variations_per_parent: 6
+  min_seconds_per_turn_after_catalog: 6.0   # every test raises N, so the loop is paced on purpose
+
+learning:                          # V2.0.17, a first branch of the engine of V2.0.11
+  models: [ridge, xgboost]
+  features: 25 fixed expressions
+  label: mid-price move over the hold, divided by atr(14)
+  outlier_limits:                  # added after the first 14 models; a model with limits is a new model, counted again
+    percentile: 1.0                # the label and each feature are held between this and its mirror
+    taken_from: the training rows of each walk-forward step
+  reported: rank correlation of prediction against the label as it was, by period
+  training: walk-forward, purged, as in atlas/ml_research/predictor.py
+  plan:                            # [signal bars, hold minutes]
+    [[D, 7200], [D, 14400], [H4, 5760], [D, 2880], [H4, 1440], [H1, 1440], [H1, 480]]
+  every_turns: 5
+  counted_as: model_selection, one per trained model, plus the relationship test of its predictions
+  not_built_in_this_branch: see machine_learning_engine below
+
+validation:                        # V1.5.2, unchanged
+  window_start: 2024-01-01
+  candidates_validated_so_far: 43
+  access_log: research/validation/access_log.jsonl
+
+book:                              # V1.5.9, unchanged; EUR_USD members only
+  sized_to_worst_fall: "0.12"
+  no_new_orders_below_high_by: "0.15"
+  max_open_positions: 4
+
+orders:
+  status: no order-placing code exists; none may run without the owner's explicit authorization
+
+machine_learning_engine:           # V2.0.18; constants live in atlas/research_engine/families.py and trainer.py
+  command: python -m atlas research learn --data <snapshot or cache> --out <bundle folder>
+  runs_on: Colab (notebooks/colab_launcher.ipynb, code packed by scripts/pack_colab.py) or this computer
+  reads: candles of 2023 and earlier, M5 and longer; no M1, no ledger, no research memory
+  writes: one bundle folder; default research/ml_engine here, MyDrive/atlas/ml_engine_results on Colab
+  taken_in_from: research/ml_inbox      # by the research engine, one model a turn
+  plan: the seven timeframes and holds of learning.plan
+  objectives:
+    move: mid-price move over the hold / atr(14)
+    direction: whether that move is up
+    outcome: buy result less sell result in stops, of the wide-stop exit of that hold at 3:1, by the simulator's fill rules; no financing
+  families: [linear, xgboost, lightgbm, catboost, mlp, tcn, gru, lstm, transformer]   # trained in this order; then the ensemble of all of them
+  feature_sets: {all: 25, own: 18}  # own leaves out every feature that reads GBP_USD or EUR_GBP
+  search_settings_compared:        # [linear, each kind of trees, each network]; the first is the written default
+    small: [2, 3, 2]
+    standard: [3, 6, 4]
+    large: [5, 12, 8]
+  selection: lowest loss on the last twelve months of each training window; the period predicted takes no part
+  score: prediction less its mean, divided by its standard deviation, both on those twelve months
+  signal: family pred, buy at a score of 1 or more, sell at -1 or less
+  trees: {rounds: 600, early_stopping_rounds: 50}
+  networks: {max_epochs: 30, early_stopping_epochs: 4, optimizer: AdamW, gradient_clip: 1.0, lookback_bars: [16, 32, 64], precision: 32-bit}
+  outlier_limits: as learning.outlier_limits
+  counted_when_taken_in:
+    each_setting_compared: hyperparameter
+    each_model: model_selection
+    each_signal_test: relationship_test
+    whole_plan_adds_to_N: {small: 861, standard: 1281, large: 2121}
+  refused_unless: [same spec and evaluator version, file hashes match, definition is the one this code writes, every score is for a bar here inside a test period]
+  provisional: a strategy on a model trained elsewhere that passes the screen waits until the model is trained again on this computer
+  not_built: [calibration, quantiles, abstention beyond the threshold, filter on Engine A signals, the retraining check as a command]
+

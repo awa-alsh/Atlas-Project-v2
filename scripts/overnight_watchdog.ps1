@@ -1,5 +1,10 @@
 # Keeps the unattended jobs alive. Starts nothing that is already running.
 #
+# -Mode engine (default): the research engine of spec V2.0.16
+#     python -m atlas research discover ...                 stop file: research\engine\STOP
+#     this script                                           stop file: research\engine\STOP_WATCHDOG
+#     report: research\engine\REPORT.md                     logs: research\engine\logs
+#
 # -Mode screen (default): the autonomous idea loop and the validation of what passes it
 #     python -m atlas research auto ...                     stop file: research\screen\STOP
 #     python -m atlas report validate-screen --watch ...    stop file: research\screen\STOP_VALIDATE
@@ -17,7 +22,7 @@
 # It places no orders and reads no credentials.
 
 param(
-    [ValidateSet("screen", "search")][string]$Mode = "screen",
+    [ValidateSet("engine", "screen", "search")][string]$Mode = "engine",
     [int]$Workers = 4,
     [int]$RefreshMinutes = 60,
     [string]$Model = "qwen3.5:9b",
@@ -29,7 +34,13 @@ $repo = Split-Path -Parent $PSScriptRoot
 Set-Location $repo
 $python = Join-Path $repo ".venv\Scripts\python.exe"
 
-if ($Mode -eq "screen") {
+if ($Mode -eq "engine") {
+    # The research engine of spec V2.0.16. It is safe to restart: research memory skips what was already tested.
+    $state = Join-Path $repo "research\engine"
+    $jobs = @(
+        @{ name = "engine"; pattern = "atlas research discover"; stop = "STOP"; args = @("-m", "atlas", "research", "discover", "--data", "data/snapshot", "--model", $Model) }
+    )
+} elseif ($Mode -eq "screen") {
     $state = Join-Path $repo "research\screen"
     $jobs = @(
         @{ name = "ideas"; pattern = "atlas research auto"; stop = "STOP"; args = @("-m", "atlas", "research", "auto", "--data", "data/snapshot", "--model", $Model) },

@@ -1,8 +1,52 @@
 # Project Atlas
 
-Research platform for EUR_USD, GBP_USD, and EUR_GBP. Only EUR_USD can be simulated as an execution instrument. The package does not place orders and does not classify market regimes.
+Research platform for EUR_USD, with GBP_USD and EUR_GBP as support pairs: their candles feed signals, and only EUR_USD is simulated. The package does not place orders and does not classify market regimes.
 
-`ATLAS_MASTER_SPEC.md` is the authority. It is the V1.1 text with the V1.2, V1.3, V1.4 and V1.5 amendments at the top; a later version wins over an earlier one. Evaluator `1.5.0`.
+`ATLAS_MASTER_SPEC.md` is the authority. It is the V1.1 text with the V1.2, V1.3, V1.4, V1.5 and V2.0 amendments at the top; a later version wins over an earlier one. Evaluator `2.0.0`.
+
+## Where things stand (V2.0, 9 December 2026)
+
+Nothing has passed the screen, the book is empty, and no profit is claimed. The project is being rebuilt from a strategy generator into a research platform, in the phases of `UPGRADE.md`. Phases 1 and 2 are done; phases 3 to 6 exist in a first form (the research engine below); the machine learning engine can be run on Colab or here (V2.0.18, below); evidence-driven scheduling and the new report page are not built.
+
+- `docs/ARCHITECTURE.md`: what exists and what is planned.
+- `docs/DECISIONS.md`: why each rule is what it is, with the evidence.
+- `docs/IMPLEMENTATION_CHECKLIST.md`: the current phase.
+- `AGENTS.md`: instructions for coding agents, and what needs the owner's approval.
+
+## The research engine (V2.0.16, V2.0.17)
+
+This is the unattended process now. It takes one hypothesis at a time, tests whether the relationship exists and is larger than its costs, and builds a strategy only when it is; the strategy then goes through the idea screen like any other.
+
+```powershell
+# start it, with a watchdog that restarts it if it dies and keeps Windows awake
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\overnight_watchdog.ps1 -Mode engine
+
+# or run it in the foreground
+.\.venv\Scripts\python.exe -m atlas research discover --data data\snapshot
+
+# what it has found so far
+notepad research\engine\REPORT.md
+
+# stop it: the engine finishes the hypothesis in hand; the watchdog needs its own file
+New-Item research\engine\STOP -ItemType File
+New-Item research\engine\STOP_WATCHDOG -ItemType File
+```
+
+Delete both stop files before starting it again. It is safe to stop and restart: research memory (`research\memory\`) knows what was tested and nothing is tested twice. Every test it runs counts toward the luck hurdle, so it is paced on purpose once the written catalog is done.
+
+It needs Ollama running for the language model's hypotheses (`ollama serve`, model `qwen3.5:9b`); without it the engine goes on with its sampler. `--no-model` and `--no-ml` switch the language model and the trained models off.
+
+What V2.0 changed in evaluation: only EUR_USD is simulated (V2.0.2); a daily model that may trade all year needs 10 trades a year, not about 39 (V2.0.3); financing is charged from a dated schedule rebuilt from OANDA's method, in place of a constant 6% and 2% (V2.0.4); every preliminary experiment counts toward the luck hurdle (V2.0.7). The idea loop and the continuous search are both stopped.
+
+The financing schedule is a data file, not in git. To rebuild it:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\fetch_oanda_financing.py --division 4   # OANDA's own rates, last 365 days only; needs no token
+.\.venv\Scripts\python.exe scripts\rebuild_financing.py                    # central-bank rates, the schedule, and its test against OANDA's year
+.\.venv\Scripts\python.exe scripts\audit_costs.py --data data\snapshot     # what a round trip costs under it, from the simulator
+```
+
+Research refuses to run when `data/financing/rebuilt/financing_schedule.csv` is missing or does not match the hash pinned in `atlas/atlas_core/policy.py`.
 
 ## Setup (Windows PowerShell)
 
@@ -22,11 +66,11 @@ Put the OANDA practice token in `.env` or the process environment as `OANDA_API_
 .\.venv\Scripts\python.exe -m pytest tests -v --tb=line
 ```
 
-The acceptance run on 9 December 2026 is recorded in `docs/milestones/pytest_v1_5.txt`: **155 passed in 20.92s** on Python 3.11.9. `research` refuses to start until `docs/milestones/foundation_result.json` records a passing run for the current spec version.
+The acceptance run on 9 December 2026 is recorded in `docs/milestones/pytest_v2_0.txt`: **220 passed in 68.67s** on Python 3.11.9. `research` refuses to start until `docs/milestones/foundation_result.json` records a passing run for the current spec version. The tests use synthetic candles and their own small financing schedules; none reads `data/` or `research/`.
 
 ## The discovery score
 
-There is one score (spec V1.3.1). It is the compounded net return per eligible month over the 2017-2023 test windows, from `atlas.execution.simulate` on OANDA bid/ask candles after the spread, 0.1 pip slippage and the financing proxy. 0.01 is 1% a month. A month book is scored on its month only (seven months); a weekday book on every month (84). A book with fewer than 21 closed trades in a fold, or fewer than 10 in any test year, has no score.
+There is one score (spec V1.3.1). It is the compounded net return per eligible month over the test windows, from `atlas.execution.simulate` on OANDA bid/ask candles after the spread, 0.1 pip slippage and financing from the schedule of V2.0.4. 0.01 is 1% a month. A month book is scored on its month only (seven months); a weekday book on every month (84). A book with fewer than 10 closed trades in any test year has no score; a daily model limited to a month or a weekday needs one trade per seven days it may trade.
 
 A qualified candidate is a shortlist entry for the single 2024 validation. It is not evidence of a profit. Read `docs/DECISIONS.md`, "What the V1.3 run does and does not show", before reading anything into the report page.
 
@@ -55,27 +99,50 @@ A qualified candidate is a shortlist entry for the single 2024 validation. It is
 .\.venv\Scripts\python.exe -m atlas holdout --frozen-manifest manifest.json --explicit-unlock --root data\holdout --receipt research\holdout_receipt.json --access-log research\holdout_access.jsonl
 ```
 
-The local search writes `research\discovery\discovery_v15.sqlite`. Without `--minutes` it runs until stopped. To stop it after the batch in flight, create an empty file `research\discovery\STOP`; delete that file before the next start. Everything completed is already in the ledger, and the next start continues from it. Ledgers from earlier versions (`continuous_v12.sqlite`, `discovery_v13.sqlite`, `discovery_v14.sqlite`) stay on disk; they are not read and cannot be resumed.
+The local search is stopped (V1.5.6) and is resumed only by an owner decision. Its last ledger is `research\discovery\discovery_v15.sqlite`, which the report commands read; under evaluator 2.0.0 a new run would write `discovery_v20.sqlite`. Without `--minutes` it runs until stopped. To stop it after the batch in flight, create an empty file `research\discovery\STOP`; delete that file before the next start. Everything completed is already in the ledger, and the next start continues from it. Ledgers from earlier versions (`continuous_v12.sqlite`, `discovery_v13.sqlite`, `discovery_v14.sqlite`) stay on disk; they are not read and cannot be resumed.
 
 `research` refuses any path that names 2024, 2025, validation, or holdout. Discovery loaders list only year folders up to 2023. Validation and holdout receipts can be written once; a second write is rejected. Holdout without `--explicit-unlock` does not open files.
 
 ## Layout
 
-`atlas/atlas_core` is the shared clock, the feature library, the only P&L evaluator (`simulator.py`, `kernel.py`), the score and gates (`metrics.py`), the M1 stop check (`stops.py`), the discovery cost model (`policy.py`) and the ML labels (`labels.py`). `atlas/data` acquires OANDA candles. `atlas/local_research` is the strategy DSL, the search, the ledger, the evaluation path and the reports. `atlas/ml_research` trains tabular models on labels built from each model's own exit. `notebooks/colab_launcher.ipynb` only calls that package.
+`atlas/atlas_core` is the shared clock, the feature library, the only P&L evaluator (`simulator.py`, `kernel.py`), the score and gates (`metrics.py`), the M1 stop check (`stops.py`), the discovery cost model (`policy.py`, `financing.py`), the count of everything tried (`accounting.py`), the list of protected infrastructure (`protected.py`) and the ML labels (`labels.py`). `atlas/data` acquires OANDA candles. `atlas/local_research` is the strategy DSL, the search, the ledger, the evaluation path and the reports. `atlas/research_engine` is the research loop, its memory, the expression language, the relationship test, and the machine learning engine (`families.py`, `trainer.py`, `bundles.py`). `atlas/ml_research` is the older tabular models and the Colab file helpers. `notebooks/colab_launcher.ipynb` only calls the package.
 
-## Colab
+## The machine learning engine, on Colab or here (V2.0.18)
 
-Copy `atlas`, `requirements`, `notebooks/colab_launcher.ipynb` and `docs/milestones/foundation_result.json` to `MyDrive/atlas`, plus the single file `atlas_colab_snapshot.zip`. After any change to the code or the spec version, copy `atlas` and `foundation_result.json` again; the Drive copy is what Colab runs. Open the notebook in Colab and run the cells from the top.
+`atlas research learn` trains prediction models walk-forward: a linear model, three kinds of boosted trees (XGBoost, LightGBM, CatBoost) and five neural networks (a residual network, temporal convolutions, GRU, LSTM, a small transformer), for seven pairs of timeframe and hold and three objectives (the size of the move, its direction, the result of a fixed exit). It compares a written list of settings for each inside every training window. It reads candles of 2023 and earlier, M5 and longer, and writes one folder, the bundle. It computes no profit and counts nothing; the research engine does both when it takes the bundle in.
 
-The notebook mounts Drive, installs only the boosters in `requirements/colab.txt` with Colab's own Torch, pandas, numba, pyarrow and numpy pinned to the versions already there, copies the zip from Drive to local disk with a progress line about once a second, unpacks it, copies only 2023-and-earlier M5 and higher candles, runs `atlas research ml`, and writes checksums back to `MyDrive/atlas/ml_results`. It does not open the local SQLite ledger, M1, 2024, or 2025. A checkpoint written by an earlier evaluator is renamed and kept, not resumed.
+On Colab:
 
-The zip has no M1, so the stop check cannot run on Colab and no model is marked qualified there. A model that scores well is re-run on the PC, where M1 is available.
+```powershell
+# 1. On the PC, after any change to the code: pack it. One small zip, no candles, no .env.
+.\.venv\Scripts\python.exe scripts\pack_colab.py
+# Once: pack the candles training reads (H1, H4, D of three pairs, M5 of EUR_USD, 2023 and earlier). About 90 MB.
+.\.venv\Scripts\python.exe scripts\pack_colab_data.py
+```
+
+2. Upload `dist\atlas_colab_code.zip` to `MyDrive/atlas/` on Google Drive, replacing the old one, and `dist\atlas_colab_data.zip` once (spec V2.0.19). The older `atlas_colab_snapshot.zip` is no longer read.
+3. Open `notebooks/colab_launcher.ipynb` in Colab, pick a GPU runtime, Run all. It unpacks the code on Colab's own disk, checks that every model family runs, trains for the minutes set in the run cell, and shows a summary. If the session disconnects, run it again: it goes on from the last finished step.
+4. Copy the folder `MyDrive/atlas/ml_engine_results` into `research\ml_inbox\` on the PC, under any name. The running research engine takes it in within a minute: every setting and every model is counted in N, each model's signal is tested against its costs, and a strategy is built and screened only where the relationship pays in every period. The results appear in `research\engine\REPORT.md` under "Machine learning". **Copy it over whatever it found: a run that is not taken in is a look that was not counted.**
+
+On the PC, the same command works (networks are slow here: torch is the processor build):
+
+```powershell
+.\.venv\Scripts\python.exe -m atlas research learn --data data\snapshot --smoke                          # does every family run? shows no result
+.\.venv\Scripts\python.exe -m atlas research learn --data data\snapshot --families linear,xgboost       # writes research\ml_engine
+.\.venv\Scripts\python.exe -m atlas research learn --data data\snapshot --search large --minutes 120     # more settings, two hours, then stop
+```
+
+`--search small`, `standard` or `large` compares 2, 3 or 5 settings of the linear model, 3, 6 or 12 of each kind of trees, and 2, 4 or 8 of each network. A run of the whole plan adds 861, 1,281 or 2,121 to N. `--plan D:7200,H4:5760`, `--objectives move,direction,outcome` and `--families` narrow a run; `--feature-sets all,own` also trains every model on EUR_USD's own features, to see whether the other two pairs help.
+
+A model trained on another computer is judged here, but its numbers cannot be checked here. A strategy on such a model that passes the screen is provisional until the model has been trained again on this PC.
+
+Colab has no M1 and no ledger, and nothing is marked qualified there. The notebook no longer starts the older baseline runner (`atlas research ml`), which is still in the code.
 
 Data, `.env`, SQLite ledgers, and model weights stay out of Git. Do not put a SQLite ledger on Google Drive; `Ledger` refuses such a path.
 
 ## Limits
 
-No profitability is claimed. A discovery score is not a realized return. The local search picks parameters on the test windows, so its score is in-sample until the 2024 validation. Financing is a documented proxy, not an OANDA schedule. See `docs/DECISIONS.md` and `docs/IMPLEMENTATION_CHECKLIST.md`.
+No profitability is claimed. A discovery score is not a realized return. The local search picks parameters on the test windows, so its score is in-sample until validation, and the 2024 to 2026 window has already been opened for 43 candidates. Financing is rebuilt from OANDA's stated method and central-bank rates; it is not OANDA's own record of 2011 to 2023, which OANDA does not publish. See `docs/DECISIONS.md` and `docs/IMPLEMENTATION_CHECKLIST.md`.
 
 ## Validation scores (V1.5)
 
@@ -98,6 +165,8 @@ Once a minute this checks that the local search and the report refresh are runni
 
 
 ## Idea screen (V1.5.6)
+
+The unattended loop below is stopped from V2.0 (stop files are in `research\screen`). It runs on EUR_USD only and stays as the baseline until the research engine of spec V2.0.6 replaces it. Screening a written idea by hand still works, and every variant it judges counts toward the luck hurdle.
 
 The continuous search is stopped: its early winners did not stay ahead later (`python -m atlas report persistence`). A new idea is judged first:
 
@@ -123,13 +192,9 @@ To resume the old search anyway, delete `research\discovery\STOP`, `STOP_REFRESH
 
 Runs every variant that passed the screen together on 2011-2023 through the shared simulator, at most four positions open at once, and sizes risk per trade so that the worst fall is at most 12% (nothing new is opened at 15%). Writes `research\screen\book.json`; the page leads with its return per month. With `--every 20` it repeats; the watchdog starts it that way. An empty book is reported as empty. The figure for the closest ideas is marked as not a book.
 
-## A second pair (V1.5.8)
+## A second pair (V1.5.8, withdrawn by V2.0.2)
 
-```text
-.\.venv\Scripts\python.exe -m atlas research crosspair --data data/snapshot --instrument GBP_USD --count 12
-```
-
-Runs the closest and passed EUR_USD variants on GBP_USD with every setting unchanged and writes `research\screen\crosspair_gbp_usd.json`. A real effect has a fair chance of showing on both pairs; a lucky fit has none. EUR_GBP is not simulated yet: its profit is in pounds and the conversion is not built.
+`atlas research crosspair` ran the closest EUR_USD variants on GBP_USD unchanged. GBP_USD is a support pair from V2.0, so the command now refuses. The run of 9 December 2026 is kept in `research\screen\crosspair_gbp_usd.json`: none of the twelve variants held on the second pair.
 
 ## Prediction model (V1.5.11)
 

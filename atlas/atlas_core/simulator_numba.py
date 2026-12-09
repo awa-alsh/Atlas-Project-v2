@@ -69,14 +69,22 @@ def _size_units(equity, entry_price, stop_distance, adverse, risk_micros, margin
 
 
 @njit(cache=True)
-def _accrue(entry_ns, until_ns, units, entry_price, direction, roll_ns, roll_mult, long_num, long_den, short_num, short_den, cost_num, cost_den):
-    rate_num = long_num if direction == 1 else short_num
-    rate_den = long_den if direction == 1 else short_den
+def _accrue(entry_ns, until_ns, units, entry_price, direction, roll_ns, roll_mult, roll_long, roll_short, rate_den, cost_num, cost_den):
+    # The same value as kernel._accrue: ceil(units * entry_price * rate * days * cost_num / (rate_den * cost_den))
+    # for each rollover. A rate in millionths would overflow 64 bits in that product, so the notional is split
+    # into whole multiples of the denominator and a remainder first. The result is identical, to the tick.
+    rates = roll_long if direction == 1 else roll_short
+    denominator = rate_den * cost_den
+    notional = units * entry_price
+    whole = notional // denominator
+    rest = notional - whole * denominator
     charge = 0
     for i in range(len(roll_ns)):
         instant = roll_ns[i]
         if entry_ns < instant <= until_ns:
-            charge += _ceil_div(units * entry_price * rate_num * roll_mult[i] * cost_num, rate_den * cost_den)
+            factor = rates[i] * roll_mult[i] * cost_num
+            if factor > 0:
+                charge += whole * factor + _ceil_div(rest * factor, denominator)
     return charge
 
 
@@ -126,9 +134,9 @@ def _blocked(i, hold_ns, open_ns, hole_after, quarantine, complete):
 def _walk(
     open_ns, close_ns, bid_o, bid_h, bid_l, bid_c, ask_o, ask_h, ask_l, ask_c,
     quarantine, hole_after, complete, fill_idx, direction, stop_dist, target_dist,
-    hold_ns, strategy_code, origin_index, roll_ns, roll_mult,
+    hold_ns, strategy_code, origin_index, roll_ns, roll_mult, roll_long, roll_short,
     starting_equity, starting_peak, slippage, adverse, fee_side,
-    long_num, long_den, short_num, short_den, margin_micros, max_margin_micros,
+    rate_den, margin_micros, max_margin_micros,
     cost_num, cost_den, min_units, risk_micros, max_dd_micros,
 ):
     n = len(open_ns)
@@ -182,7 +190,7 @@ def _walk(
             quote = bid_o[i] if pos_dir == 1 else ask_o[i]
             price, reason = _open_exit(pos_dir, quote, pos_stop, slip, REASON_LIQUIDATION)
             fees = pos_units * fee_side * 2
-            financing = _accrue(pos_entry_ns, open_ns[i], pos_units, pos_entry, pos_dir, roll_ns, roll_mult, long_num, long_den, short_num, short_den, cost_num, cost_den)
+            financing = _accrue(pos_entry_ns, open_ns[i], pos_units, pos_entry, pos_dir, roll_ns, roll_mult, roll_long, roll_short, rate_den, cost_num, cost_den)
             pnl = pos_dir * (price - pos_entry) * pos_units - fees - financing
             cash += pnl
             t_intent[nt] = pos_intent
@@ -212,7 +220,7 @@ def _walk(
             quote = bid_o[i] if pos_dir == 1 else ask_o[i]
             price, reason = _open_exit(pos_dir, quote, pos_stop, slip, REASON_TIME)
             fees = pos_units * fee_side * 2
-            financing = _accrue(pos_entry_ns, open_ns[i], pos_units, pos_entry, pos_dir, roll_ns, roll_mult, long_num, long_den, short_num, short_den, cost_num, cost_den)
+            financing = _accrue(pos_entry_ns, open_ns[i], pos_units, pos_entry, pos_dir, roll_ns, roll_mult, roll_long, roll_short, rate_den, cost_num, cost_den)
             pnl = pos_dir * (price - pos_entry) * pos_units - fees - financing
             cash += pnl
             t_intent[nt] = pos_intent
@@ -245,7 +253,7 @@ def _walk(
             if hit == 1:
                 finance_until = open_ns[i] if reason == REASON_GAP_STOP else close_ns[i]
                 fees = pos_units * fee_side * 2
-                financing = _accrue(pos_entry_ns, finance_until, pos_units, pos_entry, pos_dir, roll_ns, roll_mult, long_num, long_den, short_num, short_den, cost_num, cost_den)
+                financing = _accrue(pos_entry_ns, finance_until, pos_units, pos_entry, pos_dir, roll_ns, roll_mult, roll_long, roll_short, rate_den, cost_num, cost_den)
                 pnl = pos_dir * (price - pos_entry) * pos_units - fees - financing
                 cash += pnl
                 t_intent[nt] = pos_intent
@@ -361,7 +369,7 @@ def _walk(
             if open_ns[i] >= pos_deadline:
                 price, reason = _open_exit(direc, bid if direc == 1 else ask, pos_stop, slip, REASON_TIME)
                 fees = pos_units * fee_side * 2
-                financing = _accrue(pos_entry_ns, open_ns[i], pos_units, pos_entry, pos_dir, roll_ns, roll_mult, long_num, long_den, short_num, short_den, cost_num, cost_den)
+                financing = _accrue(pos_entry_ns, open_ns[i], pos_units, pos_entry, pos_dir, roll_ns, roll_mult, roll_long, roll_short, rate_den, cost_num, cost_den)
                 pnl = pos_dir * (price - pos_entry) * pos_units - fees - financing
                 cash += pnl
                 t_intent[nt] = pos_intent
@@ -394,7 +402,7 @@ def _walk(
                 if hit == 1:
                     finance_until = open_ns[i] if reason == REASON_GAP_STOP else close_ns[i]
                     fees = pos_units * fee_side * 2
-                    financing = _accrue(pos_entry_ns, finance_until, pos_units, pos_entry, pos_dir, roll_ns, roll_mult, long_num, long_den, short_num, short_den, cost_num, cost_den)
+                    financing = _accrue(pos_entry_ns, finance_until, pos_units, pos_entry, pos_dir, roll_ns, roll_mult, roll_long, roll_short, rate_den, cost_num, cost_den)
                     pnl = pos_dir * (price - pos_entry) * pos_units - fees - financing
                     cash += pnl
                     t_intent[nt] = pos_intent
@@ -423,7 +431,7 @@ def _walk(
         if active:
             exec_close = bid_c[i] if pos_dir == 1 else ask_c[i]
             unreal = pos_dir * (exec_close - pos_entry) * pos_units
-            accrued = _accrue(pos_entry_ns, close_ns[i], pos_units, pos_entry, pos_dir, roll_ns, roll_mult, long_num, long_den, short_num, short_den, cost_num, cost_den)
+            accrued = _accrue(pos_entry_ns, close_ns[i], pos_units, pos_entry, pos_dir, roll_ns, roll_mult, roll_long, roll_short, rate_den, cost_num, cost_den)
             equity_mark = cash + unreal - accrued
         else:
             equity_mark = cash
@@ -451,7 +459,7 @@ def _walk(
 def walk_numba(
     open_ns, close_ns, bid_o, bid_h, bid_l, bid_c, ask_o, ask_h, ask_l, ask_c,
     quarantine, hole_after, complete, fill_idx, direction, stop_dist, target_dist,
-    hold_ns, strategy_code, origin_index, roll_ns, roll_mult, cfg,
+    hold_ns, strategy_code, origin_index, roll_ns, roll_mult, roll_long, roll_short, cfg,
 ) -> KernelResult:
     packed = _walk(
         open_ns.astype(np.int64), close_ns.astype(np.int64),
@@ -460,8 +468,9 @@ def walk_numba(
         fill_idx.astype(np.int64), direction.astype(np.int64), stop_dist.astype(np.int64),
         target_dist.astype(np.int64), hold_ns.astype(np.int64), strategy_code.astype(np.int64),
         origin_index.astype(np.int64), roll_ns.astype(np.int64), roll_mult.astype(np.int64),
+        np.asarray(roll_long).astype(np.int64), np.asarray(roll_short).astype(np.int64),
         int(cfg["starting_equity"]), int(cfg["starting_peak"]), int(cfg["slippage"]), int(cfg["adverse"]),
-        int(cfg["fee_side"]), int(cfg["long_num"]), int(cfg["long_den"]), int(cfg["short_num"]), int(cfg["short_den"]),
+        int(cfg["fee_side"]), int(cfg["rate_den"]),
         int(cfg["margin_micros"]), int(cfg["max_margin_micros"]), int(cfg["cost_num"]), int(cfg["cost_den"]),
         int(cfg["min_units"]), int(cfg["risk_micros"]), int(cfg["max_dd_micros"]),
     )

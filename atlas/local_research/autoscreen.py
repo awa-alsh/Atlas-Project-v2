@@ -16,6 +16,11 @@ parameters inside their declared bounds, which timeframe, hours and exit. It
 cannot run code, change a rule, read a candle from 2024 on, see a validation
 result, or reach an order. Its reply is parsed as data and rebuilt through
 `make_candidate`; anything that does not fit the form is dropped.
+
+V2.0 (9 December 2026). This loop is stopped (spec V2.0.14) and is kept as the
+baseline proposer until the research engine of V2.0.6 to V2.0.9 replaces it.
+What changed here with V2.0: it runs on EUR_USD alone (V2.0.2), and the model
+is no longer asked for a number of trades a month (V2.0.10).
 """
 
 from __future__ import annotations
@@ -29,16 +34,17 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
+from atlas.atlas_core.accounting import research_count
 from atlas.atlas_core.instruments import RESEARCH_TIMEFRAMES
 from atlas.atlas_core.rewards import HOLD_MINUTES, RANGE_STOPS, REWARD_RISKS, STOP_PIPS
-from atlas.local_research.dsl import ALL_FAMILIES, DIRECTION_MODES, FILTER_FAMILIES, MODEL_FAMILIES, SpecError, family_bounds, family_parts
+from atlas.local_research.dsl import ALL_FAMILIES, DIRECTION_MODES, EXPRESSION_FAMILIES, FILTER_FAMILIES, MODEL_FAMILIES, SpecError, family_bounds, family_parts
 from atlas.local_research.evaluate import DiscoveryContext, make_candidate
 from atlas.local_research.ollama import MaliciousProposal, build_prompt
 from atlas.local_research.screen import DEFAULT_DIR, IDEAS, LOG_NAME, SCREEN_FOLDS, luck_hurdle, screen_and_record, screened_hashes
 
 UTC = timezone.utc
 # What the loop may propose: every building block except signals of a trained model, which exist only where predictions do.
-BLOCKS = {name: spec for name, spec in ALL_FAMILIES.items() if name not in MODEL_FAMILIES}
+BLOCKS = {name: spec for name, spec in ALL_FAMILIES.items() if name not in MODEL_FAMILIES and name not in EXPRESSION_FAMILIES}
 OLLAMA_URL = "http://127.0.0.1:11434/api/generate"  # this computer only
 DEFAULT_MODEL = "qwen3.5:9b"
 STOP_FILE = "STOP"
@@ -314,9 +320,10 @@ NOTES = (
     "Two directional families may be joined the same way; they then trade only when both point the same way. At most two families. "
     "Every parameter is a whole number. A calendar is {} or exactly one key with one value, for example {\"session\": \"london\"} or {\"weekday\": 2}. "
     "range_stop 0 uses stop_pips; 10, 15, 20 or 30 sizes the stop to 1.0, 1.5, 2.0 or 3.0 times the recent average bar range instead. "
-    "Costs are about 1.5 pips a round trip, so stops under 20 pips rarely survive. "
-    "The goal needs ideas that trade fifteen times a month or more and still make money on each trade. "
-    "Holding a long position past 22:00 UTC costs financing."
+    "A round trip costs about 1.5 to 1.8 pips when it is entered between 00:00 and 16:59 UTC and closed before 21:00 UTC, "
+    "and 3.5 to 5 pips when it crosses the 21:00 to 22:00 UTC rollover, where the spread is wide. Stops under 20 pips rarely survive that. "
+    "A position still open at the rollover also pays financing: about 0.9 pips a day for a long and 0.3 for a short, three days' worth on Wednesday. "
+    "There is no target for how often an idea trades beyond ten trades a year: what counts is the result per trade after costs, in every period."
 )
 
 def _foci() -> tuple:
@@ -329,7 +336,7 @@ def _foci() -> tuple:
         "Use the 'tight_spread' filter with one directional family.",
         "Use the 'no_rollover' filter with one directional family.",
         "Use the 'hours' filter with a window that lies outside 07:00 to 16:00 UTC.",
-        "Make it trade fifteen times a month or more: M15, M30 or H1, no calendar, a hold of 480 minutes or less.",
+        "Keep it in the cheap hours: use the 'hours' filter with a window inside 00:00 to 16:59 UTC and a hold that ends before 21:00 UTC.",
         "Use range_stop 10, 15, 20 or 30 instead of a fixed stop.",
         "Limit the idea to one weekday with the calendar.",
         "Limit the idea to one UTC hour with the calendar.",
@@ -343,11 +350,13 @@ FOCI = _foci()
 REFINED = "refine_"
 VARIANT_FIELDS = ("family", "timeframe", "params", "calendar", "direction", "stop_pips", "reward_risk", "hold")
 LOOP_INSTRUMENT = "EUR_USD"
-# The loop takes these pairs in turn, `PAIR_BLOCK` ideas each. Signals come from these timeframes; orders fill on M5.
-LOOP_INSTRUMENTS = ("EUR_USD", "GBP_USD")
+# The pairs the loop screens ideas on, in turn, `PAIR_BLOCK` ideas each. V2.0.2: EUR_USD alone; GBP_USD was
+# taken out when it became a support pair. Signals come from these timeframes; orders fill on M5.
+LOOP_INSTRUMENTS = ("EUR_USD",)
 LOOP_TIMEFRAMES = ("M15", "M30", "H1", "H4", "D")
 PAIR_BLOCK = 8
-# Trades a month the objective needs from an idea.
+# Trades a month above which the scoreboard calls a variant frequent. A reporting measure only (V2.0.10):
+# nothing is required to trade this often and nothing is ranked on it.
 FREQUENT = 15.0
 
 
@@ -530,7 +539,8 @@ INSTRUCTIONS = (
     '"stop_pips": ..., "range_stop": 0|10|15|20|30, "reward_risk": "1.0"|"1.5"|"2.0"|"3.0", "hold": minutes}. Use only the values listed in building_blocks. '
     "Every parameter of every family used must be given. Propose something different from what was tried. "
     "What was tried is listed with its t statistic and its R per month, the profit per month in units of the amount risked per trade. "
-    "A t below the hurdle failed; a negative t or a negative R per month means it lost money. Ideas that trade often and still have a positive R per month are what is wanted."
+    "A t below the hurdle failed; a negative t or a negative R per month means it lost money. What is wanted is a positive result per trade after costs that holds in every period; "
+    "an idea that trades rarely and earns more on each trade is as welcome as one that trades often."
 ) % MAX_PROPOSED
 
 EXAMPLE = {
@@ -636,6 +646,8 @@ def parse_variant(item: dict, instrument: str = LOOP_INSTRUMENT) -> dict:
     parts = family_parts(family)
     if any(part in MODEL_FAMILIES for part in parts):
         raise SpecError("a trained model's signals are not something to propose")
+    if any(part in EXPRESSION_FAMILIES for part in parts):
+        raise SpecError("a registered expression is proposed through the research engine, not through this form")
     if all(part in FILTER_FAMILIES for part in parts):
         raise SpecError("a filter needs a directional family")
     params = item.get("params")
@@ -857,6 +869,9 @@ def run_auto(
             say(f"loading 2010-2023 {instrument} candles for {', '.join(LOOP_TIMEFRAMES)}")
             contexts[instrument] = DiscoveryContext.from_snapshot(Path(parquet_root), timeframes=LOOP_TIMEFRAMES, folds=SCREEN_FOLDS, instrument=instrument)
     instruments = tuple(contexts)
+    # Every context of one run is charged under one cost model. A variant counts as known when it was judged under it;
+    # one judged only under an earlier cost model may be judged again, and is then counted again (spec V2.0.7).
+    cost_model = next(iter(contexts.values())).cost_model
     deadline = None if minutes is None else time.monotonic() + float(minutes) * 60
     # One past the highest number used, so a number is never given to two ideas.
     used = [json.loads(line).get("seq", -1) for line in index_path.read_text(encoding="utf-8").splitlines() if line.strip()] if index_path.exists() else []
@@ -883,7 +898,7 @@ def run_auto(
         if max_ideas is not None and done >= max_ideas:
             stopped = "max_ideas"
             break
-        known = screened_hashes(log_path)
+        known = screened_hashes(log_path, cost_model)
         idea = None
         origin = None
         focus = None
@@ -905,7 +920,7 @@ def run_auto(
             if idea is None and transport is not None and misses < MODEL_PATIENCE:
                 try:
                     focus = focus_for(seq)
-                    idea = parse_idea(transport(idea_prompt(index_path, len(known), seq, instrument), SEED * 100003 + seq + misses), known=known, instrument=instrument)
+                    idea = parse_idea(transport(idea_prompt(index_path, research_count(out_dir), seq, instrument), SEED * 100003 + seq + misses), known=known, instrument=instrument)
                 except Exception as exc:  # the model being down must not stop the loop
                     say(f"model unavailable ({exc.__class__.__name__}); the sampler takes this turn")
                     idea = None
@@ -938,7 +953,7 @@ def run_auto(
             for other in instruments:
                 if other == instrument:
                     continue
-                carried = [item for item in (_rebuild(candidate, other) for candidate in winners) if item is not None and item["candidate_hash"] not in screened_hashes(log_path)]
+                carried = [item for item in (_rebuild(candidate, other) for candidate in winners) if item is not None and item["candidate_hash"] not in screened_hashes(log_path, cost_model)]
                 if not carried:
                     continue
                 label = f"carried_{idea['name']}_{other.lower()}_{seq}"
@@ -948,6 +963,6 @@ def run_auto(
                 except Exception:
                     say(f"carrying {idea['name']} to {other} failed:")
                     traceback.print_exc()
-    summary = {"stopped": stopped, "ideas_this_run": done, "by_origin": counts, "variants_screened_so_far": len(screened_hashes(log_path))}
+    summary = {"stopped": stopped, "ideas_this_run": done, "by_origin": counts, "variants_screened_so_far": research_count(out_dir)}
     say(json.dumps(summary))
     return summary

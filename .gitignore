@@ -7,9 +7,11 @@ __pycache__/
 .env
 .env.*
 !.env.example
-data/
+# The data folder and the research record at the top of the repository only.
+# Without the leading slash these lines also hid the package atlas/data.
+/data/
 atlas_colab_snapshot.zip
-research/
+/research/
 artifacts/
 registry_store/
 *.sqlite

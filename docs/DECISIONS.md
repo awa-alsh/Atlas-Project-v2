@@ -436,3 +436,348 @@ The two longer labels (90 pip stop held one day, 120 pip stop held two days), ad
 Checkpoint C. Did the model add anything the rules had not? Yes, one thing: a real, small edge before costs that holds across three periods and two pairs, which none of the hand-written blocks showed. It does not help the book: the edge is between a fifth and a half of the cost of taking it.
 
 Where the objective stands (this is also the substance of checkpoint D, since the book is empty): nothing has passed in 3,656 variants across rules, structure blocks, two pairs and the model. The highest honest book return is 0%. The limit is result per trade after costs. Trade frequency is available (the model trades 50 to 100 times a month; the structure blocks 13 to 45), and risk is available (the fall rule allows about 0.9% a trade). For the model's edge to pay, a round trip would have to cost under about half a pip on EUR_USD, against the 2.4 to 3.0 pips measured on these candles; and even at zero cost its 0.5 pips a trade on about 86 trades a month with a 30 pip stop is about 1.4R a month, under the 3R the objective needs at 1% risk.
+
+
+# Research architecture upgrade (owner's brief `UPGRADE.md`, 9 December 2026)
+
+## Phase 1 audit, and two owner decisions (15:30 UTC; in force from V2.0)
+
+The audit is recorded in `docs/milestones/upgrade_phase1_audit.md`, with its evidence in `research/audit/`. It changed nothing in the spec or the code. The owner took two decisions on its findings. They were recorded here first so that they were not lost; both are in the spec and the code from V2.0, set out under "Decisions for V2.0" below.
+
+Trade floor on daily signals. Old rule (V1.5.1): one closed trade for every seven daily bars the candidate may decide on in a test year, which is about 39 a year for a daily model that trades all year. New rule, decided: 10 closed trades in every test year, the same as M5 to H4. Why: the old rule was written for month and weekday slices, which the idea screen does not use. Applied to an all-year daily model it is four times the floor of every other timeframe, and one position held ten trading days can make about 26 trades a year at most, so longer holds on daily signals could not be scored. Consequence: a score is easier to obtain on daily signals. The luck hurdle, the three periods, the gates and the cost stress are unchanged.
+
+Financing. Decided: look for OANDA's own historical financing rates, download them if they exist, and keep the proxy (6% a year on a long, 2% on a short, never a credit) until they are tested. The proxy stayed in force until V2.0.
+
+## OANDA's published financing rates (downloaded 15:35 UTC)
+
+What exists. OANDA publishes the annual long and short rate of every instrument for each New York date in the "Daily financing cost" table of its financing page. The endpoint behind that table serves the last 365 days only; an older date is refused. The v20 API gives the current rates only. So OANDA's own rates for 2011 to 2023 cannot be had from OANDA.
+
+What was saved. 364 dates, 10 December 2025 to 8 December 2026, for the division of the US page (division 1), by `scripts/fetch_oanda_financing.py` into `data/financing/oanda_published/division1_group1/`: the raw reply of every date, a table of the three pairs and a manifest with checksums. No token is used. Nothing in research or evaluation reads these files. The window moves a day forward every day, so a later run adds new dates and cannot recover older ones. The owner's own division has not been confirmed; the admin fee differs between divisions.
+
+What the year shows, annual rates, negative a charge and positive a credit:
+
+| Pair | Long, mean (range) | Short, mean (range) | Both sides together |
+|---|---|---|---|
+| EUR_USD | -2.62% (-3.21 to -2.24) | +0.59% (+0.22 to +1.17) | -2.02% |
+| GBP_USD | -1.02% (-1.73 to -0.71) | -1.02% (-1.34 to -0.31) | -2.04% |
+| EUR_GBP | -2.65% (-3.35 to -2.23) | +0.55% (+0.15 to +1.24) | -2.10% |
+
+Pips a week, same dates:
+
+| Pair | OANDA long | OANDA short | Proxy long | Proxy short |
+|---|---|---|---|---|
+| EUR_USD | -5.79 | +1.33 | -13.26 | -4.42 |
+| GBP_USD | -2.62 | -2.62 | -15.43 | -5.14 |
+
+- The two sides together cost 2% a year on every pair. That is OANDA's stated method: the liquidity providers' tom-next swap rate, adjusted by an admin fee that averages 1% a side for these pairs in this division. The interest difference between the two currencies moves cost from one side to the other and cancels in the sum.
+- The proxy charges 8% a year for the two sides together, four times that. On EUR_USD it charged a long 2.3 times what OANDA did and charged a short where OANDA paid one. On GBP_USD it charged a long 5.9 times and a short twice what OANDA did.
+- Days charged: 364 over the 364 calendar days. Wednesday carries three days in 42 weeks of 52; holidays move the extra days to other weekdays (twelve dates carried two, four or five). The proxy's rule of three on Wednesday matches the usual week.
+
+What this does and does not settle. It settles that the proxy is far above OANDA's charges in the one year OANDA publishes, and that a short can be credited. It does not give the rates of 2011 to 2023: the interest difference in those years was different, and whether the admin fee was 1% then is not known from this source. Open, for the owner: keep the proxy for all research, or rebuild the earlier years from OANDA's stated method and published central-bank rates, tested against this downloaded year. The second needs data from outside OANDA and changes what a trade costs, so it needs approval and a spec version.
+
+## Financing rebuilt for the earlier years (owner, 15:45 UTC; schedule built and tested 15:50 UTC; in the simulator from V2.0)
+
+The owner decided: rebuild the financing of 2011 to 2023 from OANDA's stated method and published central-bank rates, test it against the saved year, add a safety margin; the download of the rate history is approved. The owner's account is with OANDA Europe or UK.
+
+Division. The UK page (OANDA Europe Limited) is division 4. Its 364 dates were saved to `data/financing/oanda_published/division4_group1/`. All 1,092 rows equal the US division's: same long rate, short rate and days on every date. Its published admin fee is also 1.00% for these pairs. The EU page has no rate table.
+
+Data downloaded, by `scripts/rebuild_financing.py` into `data/financing/central_bank/`, with checksums: the effective federal funds rate (FRED series DFF), SONIA (FRED series IUDSOIA), EONIA to its end in 2021 and the euro short-term rate (ECB Data Portal). The euro rate is EONIA to 30 September 2019 and the euro short-term rate after. A date uses the last rate published before it.
+
+Method, for a pair BASE_QUOTE, in percent a year, negative a charge:
+
+- long rate = -(quote overnight rate - base overnight rate) - fee - margin
+- short rate = +(quote overnight rate - base overnight rate) - fee - margin
+
+Test against OANDA's own rates, 246 charged dates of EUR_USD, fee 1.00%, no margin:
+
+| Pair | Side | OANDA mean | Rebuilt mean | Mean absolute error | OANDA dearer by at most |
+|---|---|---|---|---|---|
+| EUR_USD | long | -2.62 | -2.58 | 0.05 | 0.64 |
+| EUR_USD | short | +0.59 | +0.58 | 0.05 | 0.24 |
+| GBP_USD | long | -1.02 | -0.93 | 0.10 | 0.83 |
+| GBP_USD | short | -1.02 | -1.07 | 0.06 | 0.20 |
+| EUR_GBP | long | -2.65 | -2.65 | 0.05 | 0.65 |
+| EUR_GBP | short | +0.55 | +0.65 | 0.11 | 0.35 |
+
+The fee OANDA's rates imply is 1.01% a side on EUR_USD. The method reproduces OANDA's rates to about a tenth of a percentage point.
+
+Margin. Share of charged dates on which the rebuild is at least as dear as OANDA, EUR_USD: no margin 22% of long dates and 42% of short; 0.25% margin 96% and 100%; 0.50% 98.4% and 100%; 0.75% 100% and 100%. Chosen: 0.75% a side, the smallest value tried at which the rebuild was never cheaper than OANDA on the traded pair. Credits are also removed: a positive rate is set to zero, because whether OANDA paid credits in 2011 to 2023 cannot be checked. Over the test year the schedule then charges a EUR_USD long 3.32% against OANDA's 2.61%, and a short 0.17% where OANDA paid 0.60%.
+
+The schedule, `data/financing/rebuilt/financing_schedule.csv` (with `report.json`), mean annual rate by year:
+
+| Year | EUR_USD long | EUR_USD short | GBP_USD long | GBP_USD short |
+|---|---|---|---|---|
+| 2011 | -0.98 | -2.52 | -1.33 | -2.17 |
+| 2012 | -1.66 | -1.84 | -1.42 | -2.08 |
+| 2013 | -1.77 | -1.73 | -1.43 | -2.07 |
+| 2014 | -1.74 | -1.76 | -1.41 | -2.09 |
+| 2015 | -1.99 | -1.51 | -1.43 | -2.07 |
+| 2016 | -2.46 | -1.04 | -1.78 | -1.72 |
+| 2017 | -3.11 | -0.40 | -2.50 | -1.00 |
+| 2018 | -3.94 | 0.00 | -3.02 | -0.48 |
+| 2019 | -4.32 | 0.00 | -3.20 | -0.30 |
+| 2020 | -2.67 | -0.89 | -1.94 | -1.56 |
+| 2021 | -2.40 | -1.10 | -1.77 | -1.73 |
+| 2022 | -3.44 | -0.38 | -2.03 | -1.47 |
+| 2023 | -3.57 | -0.11 | -2.17 | -1.33 |
+
+Against the proxy's -6.00 and -2.00. Over 2011 to 2023 a EUR_USD long averages -2.62%, 44% of the proxy, about 6.0 pips a week against 13.8. A short averages -1.02%, 51% of the proxy, about 2.4 pips a week against 4.6. It is not cheaper everywhere: in 2011, when euro rates were above dollar rates, a short costs more than under the proxy. A credit was removed on 1,170 of the 4,748 days.
+
+What it rests on, stated plainly:
+
+- The fee and the margin were set on OANDA's rates of December 2025 to December 2026, the only year OANDA publishes. That is broker cost data. No candle from 2024 on was read, and no strategy result was involved.
+- That the admin fee was 1% a side in 2011 to 2023 is an assumption. OANDA's method in those years is not documented in this source. The margin and the removal of credits are what stand against that.
+- A tom-next rate can move away from the overnight-rate difference, most of all at quarter and year ends and in the dollar shortages of 2011-2012 and 2015-2017. The test year cannot measure those. The worst single date in the test year was 0.64 dearer than the rebuild without margin.
+
+The rule, in force from V2.0 (spec V2.0.4): financing is charged on each weekday 17:00 New York rollover, three days on Wednesday, at the schedule's rate for that date and side, on units times the entry price, as before. The 1.5x stress scales it as before. Old rule: 6% a year on a long and 2% on a short, every year. Why: the proxy charged four times OANDA's cost for the two sides together in the one year that can be checked, and it decides whether any hold longer than a day can pay. Every result stored before V2.0 stays under the proxy's cost-model identity. Discovery reads schedule rows up to 2023 only.
+
+
+# Decisions for V2.0 (9 December 2026, 15:55 to 16:30 UTC)
+
+Spec V2.0.1 to V2.0.15. Evaluator 2.0.0. Phase 2 of the owner's brief `UPGRADE.md`: the architecture, and the rule changes the owner had decided. Spec, code, tests and these notes were changed together. Each rule change below gives the previous rule, the new rule, the reason, the components it touches and what was done to verify it.
+
+## Rule changes
+
+### One traded pair (spec V2.0.2)
+
+- Previous rule (V1.5.8, V1.5.15): the screen may simulate execution on EUR_USD and GBP_USD; the loop takes them in turn and carries what passes on one to the other.
+- New rule: EUR_USD is the only pair simulated, screened, validated or put in the book. GBP_USD and EUR_GBP are support pairs.
+- Reason: the owner's instruction in the brief, section 11.
+- Affected: `atlas_core/instruments.py` (`TRADED_INSTRUMENTS`, `assert_simulated_instrument`), `local_research/autoscreen.py` (`LOOP_INSTRUMENTS`), `local_research/crosspair.py` and `atlas research crosspair` (refused), `ml_research/predictor.py` through `make_candidate`, `scripts/audit_costs.py`.
+- Verification: `tests/test_v15_pairs.py` rewritten for the new rule: an order, a candidate, a context and a carried idea on GBP_USD or EUR_GBP are each refused, and EUR_USD ids are unchanged. `tests/test_v15_phase2.py`: every turn of the loop is the euro's. `tests/test_v15_model.py`: the model's variants cannot be built for a support pair.
+- Not changed: the 926 GBP_USD variants stay in N and their reports stay on disk. The simulator still takes the pair of its candles as an argument; it is the list of traded pairs that has one entry.
+
+### Trade floor on daily signals (spec V2.0.3)
+
+- Previous rule (V1.5.1): a daily model needs one closed trade per seven daily bars it may decide on in a test year; about 39 for a model that may trade all year.
+- New rule: the same, and never more than 10.
+- Reason: the owner's decision of 15:30 UTC. The old rule was written for calendar slices and, applied to an all-year daily model, could not be met by a position held more than a few days.
+- Reading of the decision: the owner chose "10 trades a year on daily signals, the same as M5 to H4". That is implemented as a cap. A daily model limited to a month still needs 3 and one limited to a weekday still needs 7, as under V1.5.1. Raising those to 10 would have made a daily month model impossible to score, which the owner did not ask for. No floor rises; one falls.
+- Affected: `atlas_core/metrics.py` (`trade_floor`), the report page text.
+- Verification: `tests/test_v15_rules.py` (the all-year value, 37 before, is 10; the slice values are unchanged) and `tests/test_v20_rules.py::test_no_timeframe_needs_more_than_ten_trades_a_year`.
+
+### Financing schedule (spec V2.0.4)
+
+- Previous rule (V1.1): two constant rates, 6% a year on a long and 2% on a short.
+- New rule: the dated schedule described above (fee 1.00% and margin 0.75% a side, no credits), pinned by hash.
+- Reason: the owner's decisions of 15:30 and 15:45 UTC, and the evidence under "OANDA's published financing rates" and "Financing rebuilt for the earlier years".
+- The margin and the removal of credits were chosen by the implementer inside the "safety margin" the owner approved, on the evidence recorded above, and were reported to the owner at 15:50 UTC, who then said to continue.
+- Affected: `atlas_core/financing.py` (new), `kernel.py`, `simulator_numba.py`, `simulator.py` (`ExecutionTape`, `prepare_tape`, `simulate`), `policy.py` (`discovery_financing`, `validation_financing`, `cost_model_id`, the pinned hash), `local_research/evaluate.py` (`DiscoveryContext`), `local_research/report.py`, `local_research/service.py`, `validation/scoring.py`, `ml_research/runner.py`.
+- How it is built. Each rollover on a tape carries its own long and short rate in millionths a year. The reference kernel computes ceil(units x entry price x rate x days x cost multiplier / (365,000,000 x cost divisor)) for each rollover. The numba kernel computes the same value without forming the product, which would not fit in 64 bits: it splits the notional into whole multiples of the denominator and a remainder. With the two constant rates the new arithmetic gives the same ticks as the old, so every hand-calculated fixture passes unchanged.
+- Verification:
+  - The 14 hand-calculated fixtures and the reference-against-numba parity tests pass unchanged under the constant rates.
+  - `tests/test_v20_rules.py`: a position held across a Tuesday, a Wednesday and a Thursday rollover is charged each date's rate for one, three and one days, to the tick, on both kernels and both sides; the config's constant rates are not charged when a schedule is attached; the 1.5x stress scales it; the two kernels agree where the plain product exceeds 2^63; a credit, a gap in the dates and a missing file are refused; rows after 2023 are not parsed by discovery and do not change the identity; the project's schedule is refused when it does not match the pinned hash.
+  - On real candles: `scripts/audit_costs.py` re-run under the schedule, 823,194 EUR_USD probe trades of 2011 to 2023 (`research/audit/cost_audit_v20.json`). Mid move less spread, slippage and financing equals the simulator's profit to within 4.4e-12 pips on every trade, and at 1.5x costs the financing of the probe is 1.7526 pips against 1.1684, exactly 1.5 times.
+- What a round trip costs now, EUR_USD, pips, all 24 entry hours on weekdays, with the proxy's figure in brackets:
+
+| Hold | Financing | Total | Long | Short | Share of the average move |
+|---|---|---|---|---|---|
+| 1 hour | 0.04 (0.08) | 1.87 (1.91) | 1.89 | 1.86 | 23% (23%) |
+| 4 hours | 0.14 (0.31) | 2.06 (2.23) | 2.12 | 2.00 | 12% (13%) |
+| 8 hours | 0.28 (0.62) | 2.31 (2.65) | 2.42 | 2.20 | 9% (11%) |
+| 1 day | 0.84 (1.84) | 3.29 (4.29) | 3.62 | 2.95 | 7.5% (10%) |
+| 2 days | 1.42 (3.12) | 4.30 (6.00) | 4.87 | 3.72 | 7.2% (10%) |
+| 4 days | 2.83 (6.22) | 5.76 (9.15) | 6.90 | 4.62 | 7.2% (11.5%) |
+| 10 days | 6.18 (13.61) | 9.46 (16.89) | 11.96 | 6.96 | 7.6% (13.5%) |
+
+  Under the schedule a hold of a day or more costs about half as much of its move as a four-hour hold. Under the proxy it cost about the same. The legacy model's EUR_USD variants now cost 2.1 to 2.6 pips a trade against 2.2 to 3.0; they still lose 0.9 to 2.5 pips a trade.
+- Consequences:
+  - The cost-model identity of discovery is `4b56529961772ddb`. Every result stored before V2.0 carries `e4de7bde797ec698`, the proxy's. They are not mixed: a ledger or a validation file written under one refuses the other.
+  - A hold longer than a day is cheaper to qualify than before. That is the point of the change and it is an easing; it rests on the assumptions listed above.
+  - Colab: `data/financing/rebuilt/financing_schedule.csv` has to be copied beside the package for `atlas research ml` to run there.
+
+### The count of everything tried (spec V2.0.7)
+
+- Previous rule (V1.5.6): N is the number of distinct variants screened; a variant already judged is not judged again.
+- New rule: N also counts every recorded preliminary experiment, and a variant judged under an earlier cost model may be judged once under the current one, counted again.
+- Reason: the brief, sections 5 and 14: a preliminary search that is not counted goes round the hurdle. And without the second part, the 238 H4 and daily variants judged under the proxy could never be judged under the costs that replaced it, or would be judged without being counted.
+- Affected: `atlas_core/accounting.py` (new), `local_research/screen.py` (`screen_idea`, `screen_and_record`, `screened_hashes`), `local_research/autoscreen.py`. New lines of `screen_log.jsonl` carry their cost model; lines without one are the proxy's.
+- Verification: `tests/test_v20_rules.py`: an experiment is counted once however often it is recorded and whatever it found; the hurdle of an idea is computed from variants plus experiments; a variant known under the proxy is new under the schedule and adds one to N; under the same cost model it adds nothing. The existing screen tests pass unchanged, since without experiments and with one cost model the count is what it was.
+- This raises the hurdle. It never lowers it. N stays 3,929 until something new is run.
+
+## Architecture
+
+Recorded in the spec (V2.0.5 to V2.0.13) and mapped in `docs/ARCHITECTURE.md`. What was built now and what was only specified:
+
+- Built: the count (`accounting.py`); the list of protected infrastructure and the write check for autonomous components (`protected.py`); instructions for coding agents (`AGENTS.md`, `CLAUDE.md`, `.cursor/rules/atlas-protected-rules.mdc`); the research configuration `configs/v2_0.yaml`.
+- Specified, to be built in Phase 3: the hypothesis workflow, the relationship tests, the expression language, research memory and the model's research interface. Phase 4: H4 and daily research and holds of five and ten days. Phase 5: the machine learning engine. Phase 6: the scheduler.
+
+Choices made and why:
+
+- The spec version is 2.0 and not 1.6: the brief calls this a fundamental amendment, and what a trade costs changed, so the evaluator's output is not comparable with 1.5.0.
+- The experiment log sits beside the screen log in `research/screen`, so that one folder holds everything N is computed from and a test can point the screen at an empty folder.
+- An experiment's identity is its kind and its definition, not its result. A second run of the same look is not a second try; a different lag, feature set or threshold is.
+- A schedule's identity is the hash of its rows up to the end of 2023. A discovery run and its validation run then carry one cost model, and adding new dates does not change it.
+- The loop's instructions to the model were changed as little as the new rules require (one pair, the measured costs, no trades-a-month target). Its role is replaced in Phase 3, not patched further.
+
+## The idea loop
+
+Stop files `STOP`, `STOP_VALIDATE`, `STOP_BOOK` and `STOP_WATCHDOG` were created in `research/screen` at 16:15 UTC. No process was running; the loop had ended at 07:38 UTC without a stop file, so the watchdog would have restarted it under rules that no longer hold.
+
+## Repository
+
+`.gitignore` had `data/` and `research/`, which also matched the package `atlas/data`. They are now `/data/` and `/research/`. The seven files of `atlas/data` show as untracked and are to be committed.
+
+## Known limits, added by this work
+
+- The numba kernel sizes a position with `equity x 1,000,000` in 64-bit integers, which overflows above about 92,000 USD of equity. Research runs from 10,000 USD, so it is not reached; an account simulated above that size would need the reference kernel. Found while writing the large-position test; not changed, since it is execution code and nothing depends on it today.
+- The schedule covers 3 January 2009 onward. A tape that starts earlier cannot carry it.
+- Old results and new results sit in the same idea reports under different cost models. A reader has to look at the `cost_model` of a report before comparing two numbers.
+
+## Tests
+
+At the end of Phase 2, 166 passed (`docs/milestones/pytest_v2_0.txt`, since overwritten by the run recorded under "The research engine" below): the 155 of V1.5, of which seven depended on the old rules and were rewritten for the new ones, and 11 new in `tests/test_v20_rules.py`. `tests/test_v15_rules.py` now gives the validation scorer a schedule of its own, so that no test reads `data/`.
+
+# The research engine (9 December 2026, to 17:15 UTC)
+
+The owner, after Phase 2: do the next steps, finish up, and leave the local experiment running. Spec V2.0.16 and V2.0.17. No rule of qualification changed. What a trade costs did not change. Nothing was downloaded.
+
+## The legacy model on H4 under the V2.0 costs
+
+Before anything new was built, the one model that existed was judged on the timeframe V1.5.11 had left out. `atlas research ml` on EUR_USD H4: 20 variants screened, none positive in all three periods, best monthly t -1.84. N went from 3,929 to 3,949. The legacy model is not part of the engine.
+
+## What was built, and the choices in it
+
+The pipeline of spec V2.0.6 as one loop, `atlas research discover`, in `atlas/research_engine/`. Choices made by the implementer, each written into the code before the first test was run:
+
+- A hypothesis is an expression, a timeframe, a hold, a threshold and a side. The expression language is parsed into whitelisted nodes and evaluated by fixed functions; no text from the language model is executed. This is why there is no sandbox worker yet: nothing generated runs.
+- The relationship test measures the mid-price move over the hold and estimates the cost (half the spread at each end, 0.2 pips, the schedule's financing). It is not a second profit calculation: it has no stop, target or sizing, its figures are never called profit, and it decides one thing only, whether a strategy is built. Profit still comes from `atlas.execution.simulate` alone.
+- Promotion needs 30 signals in each period, a positive move after costs in each period, and a pooled t of 2. These are low bars set on purpose: the screen judges, with its hurdle near 4.1. They were not tuned and nothing has reached them.
+- A claim that is wrong the other way in every period, by more than the costs, is opened as a new hypothesis for the opposite side and counted as its own experiment. A trained model that points the wrong way is recorded as having found nothing and is not reversed.
+- A promoted relationship becomes two variants, a wide stop with a 3:1 target and half that stop with a 2:1 target, sized to the hold (`STOPS_BY_HOLD`). Two, so that N grows slowly.
+- After six hypotheses of one expression shape on one timeframe have come to nothing, further variations are refused without being run.
+- Past the written catalog a turn takes at least six seconds. Every test raises the hurdle for every later strategy, so speed is not a virtue here.
+- Statuses of a tested relationship: promoted, too uncertain, opposite sign, unstable, wrong way, weaker than costs, no information, too little data. `wrong_way` was added during the first run, when a consistently negative move was being filed under "weaker than costs", which it is not.
+
+## Grids and the execution tail (spec V2.0.16)
+
+- Previous: holds up to 5,760 minutes, stops up to 120 pips, 8 days of execution tape kept after a test window.
+- New: holds of 7,200 and 14,400 minutes and stops of 180, 240 and 360 pips are added; the tail is 16 days.
+- Reason: the owner's brief, sections 9 and 10 (holds of five to ten days), and the cost audit: a ten-day move averages about 125 pips, so a 120-pip stop was not a stop for that hold; and a hold of 14,400 minutes opened on a window's last day did not fit in 8 days of tape.
+- Affected: `atlas/atlas_core/rewards.py`, `atlas/local_research/evaluate.py`. Every earlier value is kept, so every earlier candidate has the same id and the same result. The tail only lets a trade opened inside a window run to its own exit; no decision is taken in it.
+- Verification: `tests/test_v20_engine.py::test_the_grids_reach_ten_days_and_keep_every_earlier_value`; the whole suite.
+
+## The catalog
+
+69 claims were written first. After they had run, 14 more were added from the cost audit: multi-day holds decided on H1 and H4 bars inside liquid hours, where the audit found the cost share lowest. This is recorded because it is a choice made after seeing results, though the results it followed were the audit's costs and not any return. All 14 were negative after costs.
+
+## The first machine learning branch (spec V2.0.17)
+
+Ridge and gradient-boosted trees, walk-forward, on 25 fixed features, one label (the mid move over the hold in units of atr(14)), seven pairs of timeframe and hold. Reuses the split and the purging of V1.5.11. Each trained model is one experiment and the test of its signal another.
+
+### A defect found in it, and the correction (17:05 to 17:15 UTC)
+
+- What was wrong. The label and most features are ratios to atr(14). On an hourly bar with almost no range the ratio was up to 1,654 against a usual size near 3. A least-squares fit is decided by such rows, and so is a plain correlation. The first report showed a correlation between prediction and outcome of +0.346 for the ridge model on H1 with a one-day hold in 2011 to 2016, and +0.464 for the eight-hour hold. By rank they are +0.026 and -0.003. The figure was an artefact of a few bars, in a column the owner would read as "the model found something".
+- How it was found. The number was too large to be true of an hourly EUR_USD model, and it appeared in one period only.
+- Previous form: no limits on the label or the features; a plain correlation reported.
+- New form: the label and every feature are held inside the 1st and 99th percentile of the training rows of each walk-forward step, the limits taken from those rows alone; the report gives the rank correlation against the label as it was.
+- The 1% is a conventional choice made once. It was not compared with any other value.
+- Consequences for the count. A model with limits is a different model. All 14 were trained again as new experiments: 28 more in N. For the daily models the limits change little, so those are near-repeats counted twice. That only raises the hurdle.
+- The first 14 stay in memory with their verdicts. `scripts/remeasure_first_models.py`, run with the engine stopped, added a finding of stage "diagnosis" to each with the rank correlation, put the rank figure in the summary with the plain one beside it, and marked the two ridge models on hourly bars as an implementation defect. It retrained nothing and counted nothing. The lines already in `experiments.jsonl` keep the plain figure they were written with; that file is append-only.
+- No verdict changed and none could have: a verdict comes from the relationship test, which is in pips and has no ratio in it. Both defective models were negative after costs there (t -3.70 and -4.58).
+- The 14 trained again, 17:13 to 17:17 UTC: none promoted, every one negative after costs, best t after costs -0.01. The largest rank correlation between prediction and outcome in any period is +0.095. N after them: 4,285.
+- Affected: `atlas/research_engine/learning.py` (`LIMIT_PERCENT`, `_limits`, `_limited`, `_information`, `walk_forward`, `model_definition`), `engine.py` (the report's table), the spec.
+- Verification: two new tests. One bar with a label and a feature a million times the usual size no longer decides a ridge fit, and the same rows without limits do give a model of that one bar; the limits are the training rows' percentiles and a later row does not move them; two unrelated series with one enormous pair have a plain correlation above 0.9 and a rank correlation under 0.05.
+
+## The report
+
+A hypothesis with too few signals to judge is no longer listed among the strongest relationships or counted in a horizon's best t. A sampled claim with six signals had been at the top of the list with a t of +1.01.
+
+## Results when this was written (17:10 UTC)
+
+- N: 4,224. Luck hurdle: 4.09.
+- 261 hypotheses tested by the engine: unstable across periods 181, no information 50, too little data 19, weaker than costs 8, wrong way 3.
+- Promoted to a strategy: none. Passed the screen: none. The book is empty.
+- The largest t after costs among hypotheses with enough signals: +0.75 (`ret(6) - gret(6)` on H4, held five days, traded against). Promotion needs 2 and a positive move in every period; this one has neither.
+- What the numbers say so far: on holds of eight hours or less the largest average move before costs is 1.1 pips, against a cost near 2. On longer holds the average move is sometimes several pips in the claimed direction, but its sign changes between the three periods, which is what "unstable" means.
+
+## Not built
+
+Evidence-driven allocation of effort; symbolic regression or genetic search; the 195,649 trials of the stopped search entered into memory; dedicated H4 and daily models; the machine learning engine of spec V2.0.11 beyond this branch; the report page of V2.0.13. Phases 7 to 9 have nothing to act on.
+
+## Tests
+
+185 passed (`docs/milestones/pytest_v2_0.txt`, 17:12 UTC): the 166 of Phase 2 and 19 in `tests/test_v20_engine.py`.
+
+# The machine learning engine for Colab (9 December 2026, 18:10 to 19:00 UTC)
+
+The owner, 18:06 UTC: the models were meant to run on a notebook with a powerful graphics card. 18:08 UTC: build the full machine learning engine (neural networks, more kinds of model, larger searches) so that it can be run on Colab now. Spec V2.0.18. No rule of qualification changed, no cost changed, nothing was downloaded as data. Libraries were installed into a throwaway environment outside the repository to test under Colab's versions.
+
+## What was built, and the choices in it
+
+`atlas research learn` (`atlas/research_engine/families.py`, `trainer.py`), the bundle and its checks (`bundles.py`), `Engine.adopt` and the inbox in the research loop, `scripts/pack_colab.py`, the notebook. Choices made by the implementer, written into the code before the first model of this engine was trained:
+
+- The training run counts nothing and the research engine counts everything. Colab cannot see N and must not hold the ledgers (V1.3.9). So a run lists every setting it compared and every model, and the one process that writes research memory counts them when it takes the bundle in. The weak point is a bundle that is run and never copied over: that is a look that is not counted, and nothing in the code can prevent it. It is stated in the spec, the README, the notebook and the run's own summary.
+- Settings are compared inside the training window, on its last twelve months, never on the period predicted. A search can then be made larger without the three periods being used to pick a winner. Every setting compared is still counted, which is the stricter reading of V2.0.7: the validation months of the second and third step are research years.
+- A setting list is fixed text and a draw from it is a hash, not a library's random number, so that Colab and this computer write the same definition for the same search.
+- Scores are centred and scaled on the validation months. Without the centring a model that has learned only the drift of its training years gives one signal, always the same way, and a model that says the same for every bar is turned into signals by dividing by rounding error; a test caught the second while this was being written.
+- Three objectives. `outcome` is the label spec V2.0.11 asks for, from the simulator's exits; its exit is the wide-stop strategy the engine would build, so the label is the result of something that would be screened.
+- The ensemble is every family with equal weight. Picking members by their results would be a selection on the test periods.
+- A model whose predictions point the wrong way is recorded as having found nothing, as in V2.0.17. It is not reversed.
+- A bundle is refused unless its definitions are exactly what this computer's code writes. A bundle cannot bring in another label, other periods, another list of settings, or a model whose settings are left out so as not to be counted.
+- A pass on a bundle's model is provisional until the model is trained again here. This is stricter than what stood, and it is the only answer to the one thing that cannot be checked: that the scores came from the training described.
+- Networks are small (a few thousand to a few tens of thousands of weights), 32-bit, without mixed precision: the rows are tens of thousands, and code that cannot be tested on Colab from here should have as few moving parts as it can.
+- The order of work of V2.0.11 is kept in the order of training, not in a refusal to train: the owner has asked for the networks. The evidence so far does not support expecting more from them than from the linear model, and the report shows them side by side.
+
+## Protected list (spec V2.0.9, V2.0.18)
+
+- Previous: `research/ml_engine/`, `research/ml_inbox/` and `notebooks/` were not listed.
+- New: all three are protected.
+- Reason: what lies in the inbox is counted and judged, and the notebook decides what Colab runs.
+- Affected: `atlas/atlas_core/protected.py`; `tests/test_v20_rules.py` names paths in each.
+
+## The notebook's test (tests/test_v13_engines.py)
+
+- Previous assertion: the notebook starts `atlas research ml` and no local search.
+- New assertion: it starts `atlas research learn`, and neither the local search nor the research engine.
+- Reason: spec V2.0.18 replaces what the notebook launches. The rest of that test is unchanged and still passes: no pip install in the notebook, the copy before the unzip, no SQLite.
+
+## Tested under Colab's versions, and what that found
+
+This computer has pandas 3.1.2, numpy 2.4.6 and pyarrow 26. `requirements/colab.txt` records that Colab's stack needs pandas 2.2.x and pyarrow below 24. The engine cannot be run on Colab from here, so an environment with pandas 2.2.3, numpy 2.0.2, numba 0.61.2 and the pinned boosters was built in a temporary folder.
+
+- With pyarrow 18.1 in that environment LightGBM 4.7.0 ended every fit with an access violation once pandas had been loaded; the legacy runner's own test failed the same way. With pyarrow 23.0.1 it works. The first was my guess at a version and is not Colab's, but it showed what a library mismatch does. On Linux the same fault ends the interpreter, and a run that goes on from where it stopped would then stop at the same model for ever. Hence: a model during whose training the process has ended twice is left out and listed (`MAX_DEATHS`), `--retry` tries it again, and `faulthandler` prints where the interpreter was. A disconnect in the middle of a model counts as one such end, so it takes two at the same model to leave it out.
+- With pyarrow 23.0.1: the 66 tests of `test_v20_learning.py`, `test_v20_engine.py`, `test_ml_colab.py` and `test_v20_rules.py` pass, the smoke test passes on the real candles, and the packed zip, unpacked in a folder of its own, runs there.
+
+## The same run on two sets of libraries
+
+The 21 linear models were trained twice from the same definitions: here, and from the packed zip under the older libraries. 649,866 scores were compared.
+
+- Daily and four-hour bars, 15 models: identical to the last digit.
+- Hourly bars, 6 models: the largest difference in a score is 0.018. In the four `move` and `direction` models about 110 scores of 82,121 differ by more than a millionth; in the two `outcome` models about a quarter do, by small amounts, because the bars in question are among their training rows. The same setting was chosen in every step, and one signal of 7,357 differs in one model.
+- The cause is one feature, `z(20)`, on 122 of the 82,121 hourly bars of the test periods, all in 2011, where the quote had not moved for twenty hours or had only just moved. The rolling standard deviation is then zero or close to it. On 106 of those bars pandas 2.2 returns exactly zero and the feature has no value, while pandas 3.1 returns a tiny remainder and the feature is 0; on the other 16 the two differ in the third decimal. `vol(20) / vol(100)` differs by less than 2e-7 on 29 bars for the same reason. The labels are identical.
+- This is a property of the expression language of V2.0.16 on bars with no movement, not of this engine, and it is small. It is not changed here: `z(n)` is part of the definition of every hypothesis already tested, and changing how it is computed makes them new definitions (AGENTS.md). It is put to the owner as a known limit.
+- What follows from it: a model trained on Colab is the same model as one trained here on daily and four-hour bars, and almost the same on hourly bars. Networks trained on a graphics card will differ more. The rule that a pass on a bundle's model is provisional covers both.
+
+## The first run of the engine: the linear baselines (18:48 UTC)
+
+To check the whole path on the real candles, the linear family was trained for every question with the standard search, on this computer, and its bundle taken in by the research engine. These are models a standard run on Colab contains anyway; when that bundle is taken in they are recognised and not counted again.
+
+- 21 models, 63 steps, 60 seconds. Counted: 63 settings, 21 models, 21 signal tests. N from 4,811 to 4,916.
+- None promoted. Every one is negative after costs. Unstable across periods 14, no information 5, weaker than costs 2.
+- Best t after costs: -0.48 (direction, daily bars, five-day hold: +6.28 pips before costs, 9.56 of cost).
+- Rank correlation between prediction and outcome, over all models and periods: -0.065 to +0.116.
+- The preview each model's run showed and the test the engine made for itself agree in every number.
+- Next to the two fixed models of V2.0.17 the linear family is no better: comparing three penalties and centring the score found nothing those had missed.
+
+## Known limits, added by this work
+
+- Not run on Colab. Every part has been run here: on the processor, under Colab's older pandas, from the packed zip. The graphics card path of the networks (`device cuda`) has not been executed at all, since torch here is the processor build.
+- A network's training time on Colab is an estimate. On the processor the smoke test's single pass over four-hour bars took 0.3 to 4 seconds a network.
+- The engine reads a bundle's records one at a time and writes the report after each model. A bundle of 210 models takes a few minutes to take in.
+- `research/ml_inbox/` keeps every bundle. Nothing removes them.
+- If the owner never copies a bundle over, its looks are not counted.
+
+## The candles for Colab, packed small (spec V2.0.19, 19:30 UTC)
+
+- Previous rule: the notebook read `atlas_colab_snapshot.zip`, 498 MB in 5,460 monthly files of three pairs and seven timeframes, extracted every file to `/content/atlas_src` and copied the pre-2024 ones again into `/content/atlas_ssd`.
+- New rule: `scripts/pack_colab_data.py` writes `dist/atlas_colab_data.zip` with only the series `atlas research learn` reads (H1, H4 and D of EUR_USD, GBP_USD and EUR_GBP; M5 of EUR_USD), years up to 2023, one file a year, stored. The notebook extracts it into `/content/atlas_ssd` and lists it in place with `prepare_discovery_cache`.
+- Reason: the owner said the unzip takes too long. The run reads 154 MB of the 498 MB; the rest, and the thousands of small files, were time spent for nothing.
+- Affected: `scripts/pack_colab_data.py` (new), `notebooks/colab_launcher.ipynb` (the data cell and the first text cell), `tests/test_v20_learning.py` (two tests added; none changed), README, `docs/ARCHITECTURE.md`.
+- Verification: on the real snapshot the packer joined 2,600 files into 220 (89.5 MB) in 24 s and read all ten series back through the discovery loader identical to the originals. Unzip and cache listing of the package took 0.5 s here, and `History.from_snapshot` loaded it: 6,447 daily, 31,444 four-hour and 121,492 hourly bars, 1,430,339 M5 bars. The time on Colab was not measured. 220 passed in 68.67s (`docs/milestones/pytest_v2_0.txt`).
+
+## Tests
+
+220 passed in 68.67s after V2.0.19: the 218 below, and two for the candle package (it holds one file a year of exactly the series training reads, reads back as the monthly files do, and nothing from 2024 or M1; the notebook unpacks it straight into the cache).
+
+218 passed in 66.84s (`docs/milestones/pytest_v2_0.txt`, 18:56 UTC): the 185 before, and 33 in `tests/test_v20_learning.py`. What the 33 check: settings are reproducible and a larger search contains the smaller; a definition changes with anything that defines the model; every family finds a planted relationship and gives the same model when the labels of the predicted rows are wrecked; a network's window reads back exactly as far as its lookback and never forward; limits, scaling and the choice of a setting come from the training window alone; a constant model gives no signal; a run writes out-of-sample scores only, goes on from its finished steps, stops on the clock and the stop file, and survives a family that fails or ends the process; the smoke test shows no number and leaves nothing behind; the engine counts every setting, model and signal test of a bundle once, reproduces the run's preview, and refuses a bundle with changed scores, scores for training months, scores for other candles, another limit, other periods, an unlisted setting, uncounted settings, an unknown kind, an ensemble before its members, or another spec version, writing and counting nothing for it; the zip for Colab holds code and the schedule and nothing that must stay here; the notebook runs the packed code and writes only the bundle.

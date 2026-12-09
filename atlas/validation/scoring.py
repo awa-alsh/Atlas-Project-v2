@@ -29,7 +29,7 @@ import pyarrow.dataset as ds
 
 from atlas.atlas_core.instruments import assert_research_timeframe
 from atlas.atlas_core.metrics import INSUFFICIENT_EVIDENCE, OBJECTIVE_ID
-from atlas.atlas_core.policy import DISCOVERY_CONFIG
+from atlas.atlas_core.policy import DISCOVERY_CONFIG, validation_financing
 from atlas.atlas_core.splits import DISCOVERY_END, VALIDATION_START, Fold
 from atlas.atlas_core.stops import price_ticks
 from atlas.atlas_core.version import EVALUATOR_VERSION
@@ -116,8 +116,12 @@ def validation_fold(end: datetime) -> Fold:
     return Fold("v2024_on", DISCOVERY_END, VALIDATION_START, end)
 
 
-def validation_context(parquet_root: Path, timeframes, *, log_path: Path | None, instrument: str = "EUR_USD") -> DiscoveryContext:
-    """One pair's tapes for the validation window. The window is one fold, simulated as one continuous run."""
+def validation_context(parquet_root: Path, timeframes, *, log_path: Path | None, instrument: str = "EUR_USD", financing=None) -> DiscoveryContext:
+    """One pair's tapes for the validation window. The window is one fold, simulated as one continuous run.
+
+    `financing` is the schedule to charge; left out, it is the project's own
+    schedule with its rows from 2024 on (spec V2.0.4).
+    """
     from atlas.atlas_core.features import triangle_residual
     from atlas.atlas_core.instruments import assert_simulated_instrument
 
@@ -147,7 +151,10 @@ def validation_context(parquet_root: Path, timeframes, *, log_path: Path | None,
         m1 = load_validation_m1(parquet_root, start_year=WARMUP_START_YEAR["M5"], log_path=log_path, instrument=instrument)
     except FileNotFoundError:
         m1 = None
-    return DiscoveryContext(signal_frames, execution, m1=m1, folds=(validation_fold(end),), config=DISCOVERY_CONFIG, instrument=instrument)
+    # The same financing schedule as discovery, with its rows from 2024 on. Only this process loads those rows.
+    if financing is None:
+        financing = validation_financing()
+    return DiscoveryContext(signal_frames, execution, m1=m1, folds=(validation_fold(end),), config=DISCOVERY_CONFIG, instrument=instrument, financing=financing)
 
 
 def validation_status(result: dict) -> str:
@@ -187,9 +194,9 @@ class ValidationScorer:
         self._load()
 
     @classmethod
-    def from_snapshot(cls, parquet_root: Path, timeframes, *, out_dir: Path = DEFAULT_DIR, instrument: str = "EUR_USD") -> "ValidationScorer":
+    def from_snapshot(cls, parquet_root: Path, timeframes, *, out_dir: Path = DEFAULT_DIR, instrument: str = "EUR_USD", financing=None) -> "ValidationScorer":
         out_dir = Path(out_dir)
-        context = validation_context(parquet_root, timeframes, log_path=out_dir / ACCESS_LOG, instrument=instrument)
+        context = validation_context(parquet_root, timeframes, log_path=out_dir / ACCESS_LOG, instrument=instrument, financing=financing)
         return cls(context, out_dir)
 
     @property

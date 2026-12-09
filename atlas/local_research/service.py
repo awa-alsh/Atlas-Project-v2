@@ -3,8 +3,11 @@
 Worker processes only simulate. The parent proposes candidates, writes every
 result and keeps the best-so-far records, so there is a single writer.
 
-The ledger of this search is `research/discovery/discovery_v15.sqlite`. It is
-pinned to the discovery score, the cost model and the V1.5 trade floor.
+This search was stopped by spec V1.5.6 and may be resumed only by an owner
+decision. Its last ledger, `research/discovery/discovery_v15.sqlite`, is kept
+as a record and is what the report commands read. If the search is ever run
+again under evaluator 2.0.0 it writes `research/discovery/discovery_v20.sqlite`,
+pinned to the discovery score, the V2.0 cost model and the V2.0 trade floor.
 Ledgers written by earlier versions stay on disk untouched; they are never read
 for seeds.
 """
@@ -58,8 +61,8 @@ from atlas.local_research.search import (
     neighbors,
 )
 
-LEDGER_NAME = "discovery_v15.sqlite"
-ARTIFACT_DIR = "artifacts_v15"
+LEDGER_NAME = "discovery_v20.sqlite"
+ARTIFACT_DIR = "artifacts_v20"
 STOP_FILE = "STOP"
 SEED = 17
 # Lineages refined on one visit to a slice, and how deep into the ranking a
@@ -85,8 +88,10 @@ def search_config_hash() -> str:
     """Everything that defines what this search scores and how it proposes."""
     return content_hash(
         {
-            "engine": "local-discovery-v15",
+            "engine": "local-discovery-v20",
             "objective": OBJECTIVE_ID,
+            # The constants here define the search. The cost model a run is charged under, with its financing
+            # schedule, is pinned separately in the ledger from the context that simulates it.
             "cost_model": cost_model_id(DISCOVERY_CONFIG),
             "evaluator": EVALUATOR_VERSION,
             "entry_policy": ENTRY_POLICY,
@@ -310,6 +315,7 @@ def run_continuous(
     Create `research/discovery/STOP` (next to the ledger) to stop after the
     batch in flight. Completed trials are already in the ledger.
     """
+    from atlas.atlas_core.policy import discovery_financing
     from atlas.local_research.discovery import discovery_data_hash
 
     snapshot = Path(snapshot)
@@ -328,7 +334,8 @@ def run_continuous(
         data_hash=discovery_data_hash(parquet_root),
         seed=SEED,
         objective=OBJECTIVE_ID,
-        cost_model=cost_model_id(DISCOVERY_CONFIG),
+        # The workers' contexts carry the financing schedule (spec V2.0.4); the ledger is pinned to the same cost model.
+        cost_model=cost_model_id(DISCOVERY_CONFIG, discovery_financing()),
     )
     ledger.recover_stale(timedelta(seconds=0))
     plan = SearchPlan(ledger, timeframes=timeframes, seed=SEED)

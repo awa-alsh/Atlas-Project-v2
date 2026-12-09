@@ -398,9 +398,9 @@ def _scoreboard(rows: list) -> str:
         )
     return (
         "<h2>Building blocks</h2>"
-        "<p class='note'>The target needs ideas that trade fifteen times a month or more and still make money on each trade. "
-        "For every building block: versions judged, how many of those trade that often, how many of those made money per trade on 2011&ndash;2023, "
-        "and the most any frequent version earned per month in units of risk. All versions ever judged are counted, on both pairs.</p>"
+        "<p class='note'>For every building block: versions judged, how many of those trade 15 times a month or more, how many of those made money per trade on 2011&ndash;2023, "
+        "and the most any such version earned per month in units of risk. Trading often is a description here, not a requirement: "
+        "nothing has to trade more than ten times a year. All versions ever judged are counted, including those screened on GBP/USD before it became a support pair.</p>"
         "<table><tr><th>Block</th><th>Versions judged</th><th>Trading 15+ a month</th><th>Of those, profitable per trade</th><th>Best R a month among them</th><th>Best t of any version</th></tr>"
         f"{''.join(body)}</table>"
     )
@@ -571,7 +571,7 @@ def render(state: dict, earlier: bool = True) -> str:
         body = f"""{screen_html}
 <p class="note"><a href="/">Back to the idea screen alone</a></p>
 <h2>Earlier search (stopped 9 December 2026: its early winners did not last)</h2>
-<p class="note">One score. It is the compounded net return per eligible month over the 2017&ndash;2023 test windows, from the shared simulator on OANDA bid/ask candles after spread, 0.1 pip slippage and financing. {SCORE_TARGET} is 1% a month. A month book is scored on that month only; a weekday book is scored on every month. Drawdown is recorded on the whole path and gates qualification; it does not stop the book. A model needs {MIN_TRADES_PER_YEAR} closed trades in every test year, or for a daily model one trade for every seven days it may trade. Below that it has no score and is not listed. Discovery score is not a realized return.</p>
+<p class="note">One score. It is the compounded net return per eligible month over the 2017&ndash;2023 test windows, from the shared simulator on OANDA bid/ask candles after spread, 0.1 pip slippage and financing. {SCORE_TARGET} is 1% a month. A month book is scored on that month only; a weekday book is scored on every month. Drawdown is recorded on the whole path and gates qualification; it does not stop the book. A model needs {MIN_TRADES_PER_YEAR} closed trades in every test year; a daily model limited to a month or a weekday needs one trade for every seven days it may trade. Below that it has no score and is not listed. Discovery score is not a realized return.</p>
 <p class="note"><b>A qualified row is a shortlist entry, not a finding.</b> A month book is judged on seven months, one per test year. Every slice has had hundreds of scored tries, so some books pass every gate by luck. The search does not test for that. The checks below do.</p>
 <p class="note">Qualified: {qualified_count}. Qualified at {SCORE_TARGET} or more: {target}. Best-so-far moves recorded: {moves}. Books without a score: {empty}.</p>
 <div class="cards">{cards}</div>

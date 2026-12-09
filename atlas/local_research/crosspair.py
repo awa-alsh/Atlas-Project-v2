@@ -1,9 +1,11 @@
 """The same idea on another pair, unchanged (ATLAS_MASTER_SPEC.md V1.5.8).
 
-An effect that is real on EUR_USD has a fair chance of showing on GBP_USD as
-well; a lucky fit has none. The closest ideas and everything that passed on
-EUR_USD are rebuilt for the other pair with every setting kept, and screened
-there by V1.5.6. Each of those variants counts toward the luck hurdle.
+Withdrawn by V2.0.2: EUR_USD is the only pair that is simulated, so there is
+no other pair to carry an idea to and `run_crosspair` refuses GBP_USD and
+EUR_GBP. The module is kept because `sources` is how the closest and passed
+variants are listed, and because the run of 9 December 2026 on GBP_USD is part
+of the record (`research/screen/crosspair_gbp_usd.json`); its variants stay in
+the count of everything screened.
 
 Pre-2024 candles only.
 """
@@ -15,6 +17,7 @@ import os
 from datetime import datetime, timezone
 from pathlib import Path
 
+from atlas.atlas_core.instruments import assert_simulated_instrument
 from atlas.local_research.autoscreen import VARIANT_FIELDS, _rebuild, closest_so_far, run_idea, variant_of
 from atlas.local_research.book import passed_variants
 from atlas.local_research.evaluate import DiscoveryContext, make_candidate
@@ -59,7 +62,11 @@ def sources(out_dir: Path, count: int) -> list:
 
 
 def run_crosspair(parquet_root: Path | None, *, instrument: str = "GBP_USD", out_dir: Path = DEFAULT_DIR, count: int = 10, context: DiscoveryContext | None = None, say=None) -> dict:
-    """Screen the home pair's closest and passed variants on `instrument`, unchanged."""
+    """Screen the home pair's closest and passed variants on `instrument`, unchanged.
+
+    Refused for a support pair (spec V2.0.2), which today is every pair but the home pair.
+    """
+    assert_simulated_instrument(instrument)
     say = say if say is not None else (lambda line: print(line, flush=True))
     out_dir = Path(out_dir)
     carried = sources(out_dir, count)

@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "atlas"
-version = "1.5.0"
-description = "Project Atlas research platform, spec V1.3. EUR_USD execution; no live orders."
+version = "2.0.0"
+description = "Project Atlas research platform, spec V2.0. EUR_USD execution; no live orders."
 requires-python = ">=3.11,<3.13"
 readme = "README.md"
 dependencies = [

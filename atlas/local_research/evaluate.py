@@ -54,8 +54,10 @@ from atlas.local_research.dsl import (
 # that every indicator is warm on the first test bar.
 WARMUP_BARS = 3000
 # Days of execution tape kept after a test window: the longest hold of the
-# search grid (four days) plus a weekend and a holiday.
-TAIL_DAYS = 8
+# grid (ten days since V2.0.16; four before) plus two weekends and a holiday.
+# A candidate with a shorter hold has exited long before the tape ends either
+# way, so its result is the same under the longer tail.
+TAIL_DAYS = 16
 
 
 def slice_key(calendar: dict | None) -> str:
@@ -193,6 +195,7 @@ class DiscoveryContext:
         engine: str = "numba",
         cache_size: int = 48,
         instrument: str = "EUR_USD",
+        financing=None,
     ):
         from atlas.local_research.discovery import _slice_fold
 
@@ -200,11 +203,14 @@ class DiscoveryContext:
         self.instrument = assert_simulated_instrument(instrument)
         self.folds = tuple(folds)
         self.config = config
-        self.cost_model = cost_model_id(config)
+        # The financing schedule of spec V2.0.4. None only for a context built by hand from synthetic
+        # candles; the config's constant rates are charged then, under a cost-model identity of their own.
+        self.financing = financing
+        self.cost_model = cost_model_id(config, financing)
         self.engine = engine
         self.m1 = m1
         self.execution_frames = [_slice_fold(execution_frame, fold.test_start, fold.test_end, tail_days=TAIL_DAYS) for fold in self.folds]
-        self.execution_tapes = [prepare_tape(part) for part in self.execution_frames]
+        self.execution_tapes = [prepare_tape(part, financing, self.instrument) for part in self.execution_frames]
         self.signals: dict[str, SignalTape] = {}
         first_start = self.folds[0].test_start
         for timeframe, frame in signal_frames.items():
@@ -232,16 +238,22 @@ class DiscoveryContext:
         with_m1: bool = True,
         engine: str = "numba",
         instrument: str = "EUR_USD",
+        financing=None,
     ) -> "DiscoveryContext":
         """Load pre-2024 tapes of one pair from a snapshot. Later year folders are never opened.
 
         The cross-market columns hold the other dollar pair and EUR_GBP: for
         EUR_USD the `gu_` columns are GBP_USD, for GBP_USD they are EUR_USD.
+        Financing comes from the schedule of spec V2.0.4, rows up to 2023 only;
+        a snapshot context is never built without it.
         """
         from atlas.atlas_core.features import triangle_residual
+        from atlas.atlas_core.policy import discovery_financing
         from atlas.local_research.discovery import attach_cross_market, load_discovery_tape, load_m1_stop_index
 
         assert_simulated_instrument(instrument)
+        if financing is None:
+            financing = discovery_financing()
         partner = {"EUR_USD": "GBP_USD", "GBP_USD": "EUR_USD"}[instrument]
         parquet_root = Path(parquet_root)
         first_year = folds[0].test_start.year
@@ -269,23 +281,29 @@ class DiscoveryContext:
         m1 = None
         if with_m1:
             m1 = load_m1_stop_index(parquet_root, start_year=first_year - 1, instrument=instrument)
-        return cls(signal_frames, execution_frame, m1=m1, folds=folds, config=config, engine=engine, instrument=instrument)
+        return cls(signal_frames, execution_frame, m1=m1, folds=folds, config=config, engine=engine, instrument=instrument, financing=financing)
 
-    def variant(self, *, config: SimConfig | None = None, transform=None) -> "DiscoveryContext":
+    def variant(self, *, config: SimConfig | None = None, transform=None, drop_financing: bool = False) -> "DiscoveryContext":
         """Same signals and folds with a different cost setting or a transformed execution tape.
 
         Used for cost attribution and the 1.5x / 2x stress. The result is still
-        produced by `simulate`.
+        produced by `simulate`. `drop_financing` takes the schedule off the
+        tapes, so that the config's constant rates apply; with those set to
+        zero it shows what financing cost.
         """
         other = object.__new__(DiscoveryContext)
         other.instrument = self.instrument
         other.folds = self.folds
         other.config = config or self.config
-        other.cost_model = cost_model_id(other.config)
+        other.financing = None if drop_financing else self.financing
+        other.cost_model = cost_model_id(other.config, other.financing)
         other.engine = self.engine
         other.m1 = self.m1 if transform is None else None
         other.execution_frames = self.execution_frames if transform is None else [transform(part) for part in self.execution_frames]
-        other.execution_tapes = self.execution_tapes if transform is None else [prepare_tape(part) for part in other.execution_frames]
+        if transform is None and not drop_financing:
+            other.execution_tapes = self.execution_tapes
+        else:
+            other.execution_tapes = [prepare_tape(part, other.financing, self.instrument) for part in other.execution_frames]
         other.signals = self.signals
         other._directions = self._directions
         other._cache_size = self._cache_size
@@ -409,6 +427,7 @@ class DiscoveryContext:
             "candidate_hash": candidate["candidate_hash"],
             "objective": OBJECTIVE_ID,
             "cost_model": self.cost_model,
+            "financing_rule": "constant_rates" if self.financing is None else f"schedule:{self.financing.identity[:16]}",
             "evaluator": EVALUATOR_VERSION,
             "status": verdict.status,
             "qualified": verdict.qualified,

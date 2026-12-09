@@ -1,0 +1,14 @@
+numpy==2.4.6
+pandas==3.1.2
+pyarrow==26.0.1
+numba==0.68.1
+optuna==5.1.0
+lightgbm==4.7.0
+xgboost==3.2.0
+catboost==1.2.10
+pytest==9.2.0
+requests==2.34.2
+PyYAML==6.0.4
+tzdata==2026.6
+# Torch is not on PyPI under this local tag. Install the CPU wheel separately:
+# py -3.11 -m pip install torch==2.15.0+cpu --index-url https://download.pytorch.org/whl/cpu

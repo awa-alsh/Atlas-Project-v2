@@ -1,0 +1,19 @@
+{
+  "spec_version": "1.5",
+  "evaluator_version": "1.5.0",
+  "exit_code": 0,
+  "passed": 155,
+  "failed": 0,
+  "duration_seconds": 20.92,
+  "python": "3.11.9",
+  "platform": "win32",
+  "pytest": "9.2.0",
+  "command": ".\\.venv\\Scripts\\python.exe -m pytest tests -v --tb=line",
+  "log": "docs/milestones/pytest_v1_5.txt",
+  "earlier_logs": [
+    "docs/milestones/pytest_v1_1.txt",
+    "docs/milestones/pytest_v1_3.txt",
+    "docs/milestones/pytest_v1_4.txt"
+  ],
+  "cuda": false
+}

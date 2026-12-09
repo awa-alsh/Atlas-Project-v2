@@ -1,0 +1,14 @@
+﻿============================= test session starts =============================
+platform win32 -- Python 3.11.9, pytest-9.2.0, pluggy-1.7.0
+rootdir: C:\Users\Awab\Documents\Git\Atlas Project v2
+configfile: pyproject.toml
+collected 80 items
+
+tests\test_ml_colab.py ...                                               [  3%]
+tests\test_simulator_hand.py ..............                              [ 21%]
+tests\test_v11_contract.py ............                                  [ 36%]
+tests\test_v13_engines.py ..................                             [ 58%]
+tests\test_v13_objective.py .........................                    [ 90%]
+tests\test_v14_rules.py ........                                         [100%]
+
+============================= 80 passed in 9.35s ==============================

@@ -1,0 +1,145 @@
+# Frozen discovery defaults for spec V1.5 / evaluator 1.5.0.
+# Execution, alignment, data, partitions and sessions are unchanged from v1_1.yaml.
+# This file documents what the code pins. The search reads the constants in
+# atlas/atlas_core/metrics.py, atlas/atlas_core/policy.py, atlas/atlas_core/rewards.py,
+# atlas/local_research/dsl.py and atlas/local_research/search.py, and hashes them
+# into the ledger identity.
+schema_version: "1.1"
+evaluator_version: "1.5.0"
+spec_version: "1.5"
+
+discovery_cost_model:
+  execution_tape: EUR_USD M5 bid/ask (OANDA native candles)
+  starting_equity: "10000"
+  risk_fraction: "0.0025"
+  slippage_pips: "0.1"
+  financing_long_annual: "0.06"
+  financing_short_annual: "0.02"
+  fee_per_unit_side: "0"
+  entry_halt_drawdown: "1"        # the 8% halt is off in discovery; drawdown is recorded and gated
+  entry_policy: full_path
+
+score:
+  objective: eligible_month_geometric_v1
+  formula: exp(mean(ln(1 + r))) - 1 over eligible months of all applicable folds
+  target: 0.01                     # 1% compounded per eligible month; a target, not a gate
+  month_slice_eligible_months: that month of each test year (7)
+  weekday_hour_session_or_none: every month of the test windows (84)
+
+evidence_floor:                    # below it a candidate has no score
+  # V1.5.1, per test year, counted by the year the order was decided
+  m5_to_h4_min_closed_trades_per_test_year: 10
+  daily_bars_per_required_trade: 7       # D: round(eligible daily bars / 7), at least 1
+  per_fold_rule_of_21: withdrawn
+
+qualification:
+  positive_eligible_month_geometric_per_fold: true
+  max_drawdown: "0.08"             # measured on the whole unhalted path
+  min_distinct_decision_years: 3
+  m1_stop_unresolved_max: 0        # missed stops + unverified non-stop exits
+  stress_before_freezing: positive_net_per_fold_at_1_5x
+  report_2x: true
+
+m1_stop_check:
+  stop_price: Trade.stop_price (stored by the simulator)
+  long: EUR_USD M1 bid low <= stop
+  short: EUR_USD M1 ask high >= stop
+  window_in_bar_exits: entry_time <= t < exit_bar_close     # stop, gap_stop, target
+  window_open_exits: entry_time <= t < exit_time            # time, liquidation
+
+search:
+  ledger: research/discovery/discovery_v15.sqlite
+  slices: [month 1..12, weekday 0..4]
+  timeframes_in_order: [M5, M15, M30, H1, H4, D]
+  families: 11 single families and their 55 pairs
+  combine_rule: both parts point the same way on the same bar    # V1.4.2
+  signal_warmup_bars: 3000
+  execution_tail_days: 8
+  stop_pips: [5, 8, 10, 15, 20, 30, 45, 60, 90, 120]
+  reward_risk: ["1.0", "1.5", "2.0", "3.0"]
+  hold_minutes: [30, 60, 120, 240, 480, 960, 1440, 2880, 5760]
+  direction: [both, long, short]
+  coverage_per_slice_timeframe_family: 6
+  m5_refine_rounds_before_other_timeframes: 3
+  adoption: child score strictly above its lineage incumbent, same slice, same cost model
+  seed: 17
+
+ml:
+  model_hold_minutes: 60
+  label: outcome of the model's own stop, target and hold under simulator fill and exit rules
+  training_target: long outcome minus short outcome, in multiples of the stop
+  purge: decided and resolved at or before the fold train end, by actual resolution time
+
+validation:                        # V1.5.2; never read by the search
+  window_start: 2024-01-01
+  window_end: last complete calendar month in the snapshot    # 2026-11-30 at the first opening
+  scope: best qualified candidate of each slice, once each
+  passed: score > 0, trade floor met, M1 unresolved 0
+  results: research/validation/validation_scores.json
+  access_log: research/validation/access_log.jsonl
+
+dates:                             # V1.5.3; the account figure itself was withdrawn
+  date_rule: higher discovery score of the month model and the weekday model; then lower drawdown; then id
+  forward_trading: PASSED candidates only
+  account_simulation: withdrawn, not run
+  risk_per_trade_for_orders: not set; to be written with the order script
+
+orders:                            # V1.5.4
+  host: OANDA practice only
+  status: not written, never run
+
+screen:                            # V1.5.6; replaces the continuous search
+  periods: [2011-2016, 2017-2020, 2021-2023]
+  calendar: all days; optionally one trading session
+  max_variants_per_idea: 60
+  pass: positive in every period, V1.3.3 gates, monthly t >= sqrt(2 ln N), positive in every period at 1.5x costs
+  N: distinct variants screened so far in all ideas (research/screen/screen_log.jsonl)
+  screen_only_signals: [clock]
+  continuous_search: stopped at 107,944 trials; ledger kept
+
+autonomous_loop:                   # V1.5.7
+  sources_in_order: [written backlog, local model (Ollama, 127.0.0.1 only), seeded sampler]
+  model: qwen3.5:9b
+  max_variants_per_proposed_idea: 8
+  calendar: none, or one of session / weekday / hour; month slices not allowed
+  screen_only_signals: [clock, prev_day_break, session_range_break, swing_break, liquidity_sweep, fvg, order_block, partner_move, prev_week_break, weekend_gap]
+  screen_only_filters: [hours, turn_of_month, turn_of_quarter, nth_weekday, tight_spread, no_rollover]
+  pairs_in_turn: [EUR_USD, GBP_USD]        # eight ideas each; a pass on one is run on the other at once
+  signal_timeframes: [M15, M30, H1, H4, D]
+  range_stop: [0, 10, 15, 20, 30]          # tenths of the 14-bar average true range; 0 is a fixed stop
+  refinement_measures: [t, R per month]    # alternating
+  validation_of_passes: separate process, once each, tapes loaded only when something passes
+  stop_files: [research/screen/STOP, research/screen/STOP_VALIDATE, research/screen/STOP_WATCHDOG]
+  model_focus: rotation over every building block, filter, calendar key and slow timeframe
+  refinement: every 4th turn, by the program; one-step neighbours of the best variant; an idea with nothing better nearby is dropped and the next of the ten closest takes its place
+  exploration: every 8th turn is a seeded random sample of the building blocks
+  model_context_tokens: 8192
+
+objective:                         # V1.5.8; a target, not a gate
+  book_return_per_month: "0.03"
+  worst_fall: "0.15"
+  pairs: [EUR_USD, GBP_USD, EUR_GBP]     # GBP_USD and EUR_GBP authorised, not yet built
+
+book:                              # V1.5.9
+  members: variants that passed the screen, by R per month; left out above 0.6 correlation with the book
+  window: 2011-01-01 to 2023-12-31, one continuous period
+  member_sizing: starting equity plus the member's own closed profit and loss
+  max_open_positions: 4
+  risk_step: "0.0005"
+  risk_cap: "0.02"
+  sized_to_worst_fall: "0.12"
+  no_new_orders_below_high_by: "0.15"
+  validation: once per membership and risk, by the separate process
+
+prediction_model:                  # V1.5.11
+  kind: gradient-boosted trees (xgboost), local graphics card
+  walk_forward: [2005-2010 -> 2011-2016, 2005-2016 -> 2017-2020, 2005-2020 -> 2021-2023]
+  early_stopping: last 12 months of each training window
+  labels:                          # stop pips, reward-to-risk, hold minutes; the model's orders carry the same exit
+    - [30, "1.0", 240]
+    - [45, "2.0", 480]
+    - [90, "1.0", 1440]
+    - [120, "1.0", 2880]
+  thresholds_hundredths_of_R: [2, 5, 10, 15, 20]        # labels 0 and 1
+  thresholds_tenths_of_typical_size: [10, 15, 20, 25, 30]   # labels 2 and 3
+  validation_of_a_pass: built only when a variant passes

@@ -1,0 +1,7 @@
+# Colab already supplies Torch, numpy, pandas, pyarrow, and numba.
+# Do not upgrade those. Its GPU packages require pandas 2.2.x, numba<0.65, and pyarrow<24.
+lightgbm==4.7.0
+xgboost==3.2.0
+catboost==1.2.10
+optuna==5.1.0
+PyYAML==6.0.4

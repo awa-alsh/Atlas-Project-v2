@@ -1,0 +1,5 @@
+# Not installed in this workspace. Do not assume the driver's CUDA build.
+# After checking `nvidia-smi`, install the matching PyTorch wheel from
+# https://download.pytorch.org/whl/ and keep the rest of requirements/windows-cpu.txt.
+# The tested CPU build in this repository is torch==2.15.0+cpu.
+# CPU and CUDA numerical parity must be re-checked before any GPU result is used.

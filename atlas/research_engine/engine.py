@@ -64,9 +64,9 @@ PROMISING = ("promoted", "passed_screen", "failed_screen", "too_uncertain")
 MODEL_EVERY = 3
 # After the catalog, one turn in this many is a sampled hypothesis whatever the model is doing.
 SAMPLE_EVERY = 4
-# Seconds a turn takes at least, once the catalog is done. A sampled test takes milliseconds, and every test
-# raises the hurdle for everything else: the pace is deliberate.
-MIN_SECONDS_PER_TURN = 6.0
+# Seconds a turn takes at least, once the catalog is done. None since V2.0.24: what is tried is limited by
+# memory's refusal of repeated shapes and by the count, not by waiting.
+MIN_SECONDS_PER_TURN = 0.0
 MODEL_PATIENCE = 3
 # Once the catalog is done, one turn in this many trains a model, until the plan of `learning.PLAN` and then that of
 # `decisions.PLAN` (V2.0.20) are finished.
@@ -735,8 +735,7 @@ def run_engine(parquet_root: Path | None, *, screen_dir: Path = SCREEN_DIR, memo
         turn += 1
         if done is not None or turn % 25 == 0:
             engine.write_report(turn)
-        if not queue and done is not None:
-            # Past the catalog the pace is deliberate: every test raises the hurdle for all the others.
+        if not queue and done is not None and pace > 0:
             wait = pace - (time.monotonic() - began)
             while wait > 0 and not stop.exists():
                 time.sleep(min(wait, 1.0))

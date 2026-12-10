@@ -903,3 +903,90 @@ Result (21:32 UTC, the engine's own run; research memory H-002593 and H-002594):
 ## Tests
 
 232 passed in 88.48s (`docs/milestones/pytest_v2_0.txt`, 21:28 UTC): the 220 before, seven in `tests/test_v20_decisions.py` and five in `tests/test_v20_practice_reads.py`.
+
+# Direct barrier research (owner, 10 December 2026, 00:40 UTC; spec V2.0.24)
+
+The owner's brief: an independent review said the relationship test gated every strategy, that the engine's two exits confounded the stop with the reward-to-risk, and that the engine waited on purpose. Each was to be checked against the code, and the owner's hypothesis (larger ranges and asymmetric targets lower the cost relative to what a trade can make) was to be tested with real stops and targets in the simulator, before anything larger was built. No rule of qualification was to be eased.
+
+## What was checked (00:40 to 00:50 UTC)
+
+- The gate is real. `relationships.verdict` promotes only a fixed-hold mid move positive after costs in every period with a pooled t of 2; `Engine.investigate` builds a strategy only on a promotion. Research memory: of 1,771 hypotheses tested since V2.0, one reached the screen. 155 more were refused for fewer than 30 signals in a period, 137 of them on daily bars.
+- The confound is real. `strategy_variants` gives (wide stop, 3:1) and (half that stop, 2:1). Higher ratio and larger stop always came together.
+- The wait is real and was not where the time went. The engine's last run (21:31 to 22:57 UTC on 9 December): 0.6 s of relationship tests, 10.9 s of training, 4,513 s waiting for the language model (2,156 unusable replies), 40,096 variations refused by memory.
+- Simulator audit, by reading `kernel.py` and `simulator_numba.py`. A long buys the ask plus 0.1 pip and sells the bid less 0.1 pip; a short the reverse. The stop and the target are on the executable side, measured from the fill. When a bar touches both, the stop is booked. A gap through the stop fills at the open; a gap through the target fills at the target. Sizing divides the risk by the stop plus both slippages. The P&L of a trade is its price change times its units less financing and fees, and the spread enters only through the bid and the ask: it is not subtracted again. Financing is charged once per rollover held. Nothing is counted twice. The 1.5x stress widens each bar's quotes by half its open spread on each side and multiplies the slippage and the financing.
+- Speed. Profiling one H4 variant on the three periods (0.57 s): 80% in the compiled kernel, and in it the mark of an open position, which summed all of the fold's rollovers at every bar.
+
+## Previous rule, new rule, reason
+
+- Previous: a strategy only on a promoted relationship, as two variants with the stop tied to the ratio; the grids of V1.3.7 and V2.0.16; a turn of at least six seconds past the catalog.
+- New: spec V2.0.24. A second path judges a signal directly as trades, with the stop, the ratio and the hold set independently, and reports what each trade earned before and after each cost, beside randomized entries with the same exit. The screen judges, unchanged.
+- Reason: the owner's instruction, and the check above.
+
+## Choices made by the implementer, each before the pilot was run
+
+- A module beside the engine, not a change to the engine. The engine's two exits also define the `outcome` label of the training run (V2.0.18) and the strategy validated by V2.0.23; changing them would change what earlier records mean.
+- Values added to what `make_candidate` accepts, and the search's own grids left alone. Inserting values into those grids would have changed what the stopped search and the stopped loop treat as a one-step neighbour, and how their samplers draw.
+- Gross is a simulation, not a subtraction. The entries and exits are run again on a tape whose bid and ask are both the mid, with no slippage and no financing. A gross figure got by adding the costs back would keep the stops the spread triggered.
+- The cost split is arithmetic on the real run's trades: the entry bar's half-spread, the exit bar's opening half-spread, 0.2 pip, and the financing booked. The exit half-spread is exact for time exits and gaps and an estimate inside a bar, and the gross figure reported is the mid run, not this split.
+- Random entries are matched on period, year, weekday and hour, without replacement, with the signal's own sides and number and the same exit. Ten seeds, so that the spread of their means can be compared with the signal. For a signal that is a time of day, the match on the hour returns the signal itself (found by the test, not by a result); such a signal's baseline is matched on the year.
+- A target cap of 200 pips times the square root of the hold in days, from an average daily range of about 80 pips. It keeps out targets that a move of that length cannot reach. No result was used to set it.
+- The holds of 5 and 10 trading days are one and two calendar weeks, which hold exactly that much market time. 72 hours is reported as 72 hours.
+- Each variant's baselines and its cost attribution are one experiment each. Both are looks at the research years whose results could steer what is tried next.
+- A check that the run taken apart is the run the screen judged: each period's monthly return must equal the screen's to 1e-12, or the variant is an implementation defect.
+
+## Affected
+
+`atlas/research_engine/barriers.py` (new), `scripts/barrier_research.py` (new), `atlas/atlas_core/rewards.py` (`BARRIER_*`, `ALLOWED_*`), `atlas/local_research/evaluate.py` (`make_candidate` accepts the allowed values; `TAIL_DAYS` 20), `atlas/atlas_core/simulator_numba.py` (`_accrue` by bisection), `atlas/atlas_core/accounting.py` (kinds `baseline`, `cost_attribution`), `atlas/atlas_core/protected.py` (`research/barriers/**`, `research/screen/barriers/**`), `atlas/research_engine/engine.py` (`MIN_SECONDS_PER_TURN` 0), `tests/test_v20_barriers.py` (new), `ATLAS_MASTER_SPEC.md`, `AGENTS.md`.
+
+## Verification
+
+- `tests/test_v20_barriers.py`, on synthetic tapes. The bisected financing equals the reference kernel's on 500 random intervals. A 75 pip stop takes targets of 75 to 375 pips with the stop unchanged, and every plan crosses its ratios at a fixed stop. On a market with only time exits, the costs split exactly into entry spread, exit spread, slippage and financing; the mid run pays none of them; its trades equal the real trades before costs; the P&L identity holds on every trade. Random entries keep each fold's number, each (year, weekday, hour) and the sides, never share a bar, and repeat for a seed. A block is screened, its baselines and cost attributions are counted once each, the same block again counts nothing, and a report with no pass is filed away. The verdict order is fixed.
+- The whole suite: 244 passed in 100.13 s (`docs/milestones/pytest_v2_0_24.txt`, 01:00 UTC): the 236 before and eight in `tests/test_v20_barriers.py`.
+
+## Pilot, breadth and rejected stages — results (10 December 2026, 01:02 to 03:06 UTC)
+
+Ran as written in V2.0.24. Nothing of qualification was changed. No Colab run. No order.
+
+- Pilot (H4, four entries × 51 exits): 204 variants, 0 passed. N 6,827 → 7,439 (+612 = 204 screen + 204 baseline + 204 cost attribution).
+- Breadth (twelve entries on H1/H4/D): 593 variants, 0 passed. N → 9,219.
+- Rejected sample (24 hypotheses × barrier exits): 346 variants, 0 passed. N → 10,257. Hurdle 4.30.
+- Allocation experiment for choosing breadth and rejected after the pilot: one look, recorded before those stages ran.
+- Integrity: no P&L identity mismatch; no unresolved M1 check.
+- Geometry: cost/R falls with stop size; raising reward-to-risk alone did not produce a pass; random entries with the same exits lose on average.
+- Closest lead: month-end London-fix sell (156 trades), best screen t ≈ 1.77 against 4.25+, often loses 2017–2020. Several previously rejected relationship signals show positive mid barrier expectancy and beat random entries; none qualify.
+- Full write-up: `research/barriers/CONSOLIDATED_REPORT.md`. Per-stage reports under `research/barriers/{pilot,breadth,rejected}/`.
+- Next batch: proposed only; not started. Owner approval required (section 9 of that report).
+
+# Barrier Batch A (owner, 10 December 2026; spec V2.0.25)
+
+Owner: "Approve Batch A: month-end displacement + H4 mean-reversion |z| bands only; small fixed exits; stop and report; no B/C yet."
+
+## Previous rule, new rule, reason
+
+- Previous: barrier stages stop at pilot, breadth and rejected (V2.0.24); month-end and H4 mean reversion were single textbook settings.
+- New: stage `batch_a` with screen families `month_end_displace` and `z_fade`, displacement / |z| bands written before the run, exits fixed at 20/30 pips × RR 2/4 × holds 4h/8h. FVG, Batch B and Batch C stay out.
+- Reason: owner approval of the continuous-strength tests on the two leads in `research/barriers/CONSOLIDATED_REPORT.md` section 9, excluding the FVG arm of that table.
+
+## Affected
+
+`atlas/local_research/dsl.py` (`month_end_displace`, `z_fade`), `atlas/research_engine/barriers.py` (`BATCH_A`, `batch_a_blocks`, `record_batch_a_allocation`), `scripts/barrier_research.py` (stage `batch_a`), `tests/test_v15_screen.py`, `tests/test_v20_barriers.py`, `ATLAS_MASTER_SPEC.md`.
+
+## Verification
+
+- Synthetic: `z_fade` at 20 tenths matches `mean_reversion` at z=2; a tighter band fires no more often; month-end control fires once on a flat March tape and a 1.0 ATR band fires none; a +100 pip day-31 move keeps the 2.0 ATR band.
+- Batch A block list: 7 signals × 8 exits = 56 variants; calendar month-end matched on year; z_fade on weekday_hour.
+- Whole suite: 246 passed in 70.27 s (`docs/milestones/pytest_v2_0_25.txt`): the 244 before plus `test_month_end_displace_and_z_fade` and `test_batch_a_is_written_down_with_small_exits_only`.
+
+## Batch A results (10 December 2026, 03:19–03:21 UTC)
+
+56 variants, 0 passed. N 10,257 → 10,426 (+1 allocation + 56×3). Hurdle 4.30. Full tables: `research/barriers/batch_a/REPORT.md`.
+
+| Verdict | Count |
+|---|---:|
+| insufficient sample size | 28 |
+| no gross trading edge | 20 |
+| positive net, insufficient evidence | 8 |
+
+- Month-end displacement: control (0 band) repeats the breadth lead (best t +1.77, still loses 2017–2020). Bands 1.0 / 1.5 / 2.0 cut trades to 114 / 95 / 83 and fail the trade floor on every exit; net R looks a little higher on some neighbours but is not a scored result. Falsifier stands: no band beats the flat signal with three periods and a score.
+- H4 `|z|` fade: every band 2.0 / 2.5 / 3.0 has gross R ≤ 0 on the scored exits (or too few trades). No monotonic improvement. Falsifier stands.
+- B and C not run.

@@ -2,19 +2,21 @@
   "spec_version": "2.0",
   "evaluator_version": "2.0.0",
   "exit_code": 0,
-  "passed": 232,
+  "passed": 246,
   "failed": 0,
-  "duration_seconds": 88.48,
+  "duration_seconds": 70.27,
   "python": "3.11.9",
   "platform": "win32",
   "pytest": "9.2.0",
-  "command": ".\\.venv\\Scripts\\python.exe -m pytest tests -v --tb=line",
-  "log": "docs/milestones/pytest_v2_0.txt",
+  "command": ".\\.venv\\Scripts\\python.exe -m pytest tests --tb=line",
+  "log": "docs/milestones/pytest_v2_0_25.txt",
   "earlier_logs": [
     "docs/milestones/pytest_v1_1.txt",
     "docs/milestones/pytest_v1_3.txt",
     "docs/milestones/pytest_v1_4.txt",
-    "docs/milestones/pytest_v1_5.txt"
+    "docs/milestones/pytest_v1_5.txt",
+    "docs/milestones/pytest_v2_0.txt",
+    "docs/milestones/pytest_v2_0_24.txt"
   ],
   "cuda": false
 }

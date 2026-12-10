@@ -74,6 +74,14 @@ SCREEN_FAMILIES = {
     "partner_move": {"lookback": (1, 48), "threshold_pips": (0, 30), "follow": (0, 1)},
     "prev_week_break": {"buffer_pips": (0, 30), "follow": (0, 1)},
     "weekend_gap": {"min_gap_pips": (1, 50), "follow": (0, 1)},
+    # Barrier Batch A (spec V2.0.25):
+    #   month_end_displace: one side at a fixed UTC hour on the last `last` and first `first`
+    #       weekdays of a calendar month, only when |close − prior trading day's mid| / atr(14)
+    #       is at least displace_tenths/10. displace_tenths 0 is the unfiltered calendar signal.
+    #   z_fade: fade a close whose rolling z-score has absolute value at least z_tenths/10
+    #       (same rule as mean_reversion; tenths allow a band of 2.5).
+    "month_end_displace": {"hour": (0, 23), "side": (0, 1), "last": (0, 5), "first": (0, 5), "displace_tenths": (0, 30)},
+    "z_fade": {"lookback": (5, 40), "z_tenths": (10, 40)},
 }
 # A filter has no direction of its own. Paired with a directional family it lets
 # that family's signal through while the filter is on. Alone, or paired with
@@ -282,9 +290,9 @@ def _directions(close: np.ndarray, family: str, params: dict, frame: pd.DataFram
         threshold = float(params["threshold_pips"]) * 0.0001
         out[change > threshold] = 1
         out[change < -threshold] = -1
-    elif family == "mean_reversion":
+    elif family in ("mean_reversion", "z_fade"):
         z = rolling_zscore(close, int(params["lookback"]))
-        limit = float(params["z"])
+        limit = float(params["z"]) if family == "mean_reversion" else float(params["z_tenths"]) / 10.0
         out[z > limit] = -1
         out[z < -limit] = 1
     elif family == "rsi":
@@ -352,6 +360,33 @@ def _directions(close: np.ndarray, family: str, params: dict, frame: pd.DataFram
         from_start = np.busday_count(months.astype("datetime64[D]"), dates) + 1
         to_end = np.busday_count(dates, (months + 1).astype("datetime64[D]"))
         out[weekday & ((to_end <= int(params["last"])) | (from_start <= int(params["first"])))] = 1
+    elif family == "month_end_displace":
+        days = _bar_days(frame)
+        hours = _decision_hours(frame)
+        if days is None or hours is None or not {"bid_h", "bid_l"} <= set(frame.columns):
+            return out
+        dates = days.to_numpy(dtype="datetime64[D]")
+        months = dates.astype("datetime64[M]")
+        weekday = np.is_busday(dates)
+        from_start = np.busday_count(months.astype("datetime64[D]"), dates) + 1
+        to_end = np.busday_count(dates, (months + 1).astype("datetime64[D]"))
+        calendar = weekday & ((to_end <= int(params["last"])) | (from_start <= int(params["first"])))
+        on_hour = hours == int(params["hour"])
+        # Prior trading day's mid from its completed bid high and low; Sunday evening belongs to Monday.
+        keys = np.busday_offset(dates, 0, roll="forward")
+        ranges = pd.DataFrame({"day": keys, "high": frame["bid_h"].to_numpy(dtype=float), "low": frame["bid_l"].to_numpy(dtype=float)}).groupby("day").agg(high=("high", "max"), low=("low", "min"))
+        prior_mid = ((ranges["high"] + ranges["low"]) / 2).shift(1).reindex(keys).to_numpy()
+        before = np.concatenate([[close[0]], close[:-1]])
+        true_range = np.maximum(frame["bid_h"].to_numpy(dtype=float) - frame["bid_l"].to_numpy(dtype=float),
+                                np.maximum(np.abs(frame["bid_h"].to_numpy(dtype=float) - before), np.abs(frame["bid_l"].to_numpy(dtype=float) - before)))
+        atr = pd.Series(true_range).rolling(14, min_periods=14).mean().to_numpy()
+        limit = float(params["displace_tenths"]) / 10.0
+        mask = calendar & on_hour
+        if limit > 0:
+            with np.errstate(invalid="ignore", divide="ignore"):
+                displaced = np.isfinite(prior_mid) & np.isfinite(atr) & (atr > 0) & (np.abs(close - prior_mid) / atr >= limit)
+            mask = mask & displaced
+        out[mask] = 1 if int(params["side"]) == 1 else -1
     elif family in ("model", "model_z"):
         column = f"pred_{int(params['model'])}" if family == "model" else f"z_{int(params['model'])}"
         if frame is None or column not in frame.columns:

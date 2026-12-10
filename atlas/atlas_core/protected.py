@@ -72,6 +72,9 @@ PROTECTED = (
     "research/memory/**",
     "research/engine/**",
     "research/screen/engine/**",
+    # Direct barrier research (V2.0.24): its measurements and its filed screen reports
+    "research/barriers/**",
+    "research/screen/barriers/**",
     # Trained models on their way into the count (V2.0.18): what a training run wrote, and what waits to be taken in
     "research/ml_engine/**",
     "research/ml_inbox/**",

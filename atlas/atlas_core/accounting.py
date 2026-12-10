@@ -44,6 +44,9 @@ KINDS = (
     "threshold",            # an entry, exit, probability or abstention threshold chosen by a result on data
     "horizon",              # a holding period or prediction horizon chosen by a result on data
     "allocation",           # research effort moved because of results (recorded with the results it was moved on)
+    # V2.0.24
+    "baseline",             # randomized entries matched to a screened variant, simulated with its exit
+    "cost_attribution",     # a screened variant simulated again at the mid price with no costs, or at stressed costs
 )
 
 

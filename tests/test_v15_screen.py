@@ -250,6 +250,7 @@ def test_the_search_families_are_untouched_by_the_screen_blocks():
     assert set(SCREEN_FAMILIES) == {
         "clock", "prev_day_break", "session_range_break", "hours", "turn_of_month", "swing_break", "liquidity_sweep", "fvg", "order_block",
         "tight_spread", "no_rollover", "nth_weekday", "turn_of_quarter", "partner_move", "prev_week_break", "weekend_gap",
+        "month_end_displace", "z_fade",
     }
     assert set(FILTER_FAMILIES) == {"hours", "turn_of_month", "tight_spread", "no_rollover", "nth_weekday", "turn_of_quarter"}
     assert not any(part in SCREEN_FAMILIES for name in SEARCH_FAMILIES for part in name.split("+"))
@@ -270,6 +271,30 @@ def test_hours_filter_and_turn_of_month_filter():
     on = signal_directions("turn_of_month", {"last": 1, "first": 0}, frame) != 0
     assert sorted(set((frame["close_time"][on] - pd.Timedelta(microseconds=1)).dt.strftime("%m-%d"))) == ["02-26"]
     assert not (signal_directions("turn_of_month", {"last": 0, "first": 0}, frame) != 0).any()
+
+
+def test_month_end_displace_and_z_fade():
+    # Spec V2.0.25. Control matches the calendar hour; a displacement band drops a flat day and keeps a moved one.
+    flat = _frame(_flat("2021-03-15 01:00", 24 * 20))
+    control = signal_directions("month_end_displace", {"hour": 14, "side": 0, "last": 1, "first": 0, "displace_tenths": 0}, flat)
+    blocked = signal_directions("month_end_displace", {"hour": 14, "side": 0, "last": 1, "first": 0, "displace_tenths": 10}, flat)
+    assert (control < 0).sum() == 1 and not (blocked != 0).any()
+    moved = flat.copy()
+    day31 = (moved["close_time"] - pd.Timedelta(microseconds=1)).dt.strftime("%m-%d") == "03-31"
+    moved.loc[day31, "bid_c"] = moved.loc[day31, "bid_c"] + 0.0100
+    moved.loc[day31, "bid_h"] = moved.loc[day31, "bid_c"] + 0.0005
+    moved.loc[day31, "bid_l"] = moved.loc[day31, "bid_c"] - 0.0005
+    kept = signal_directions("month_end_displace", {"hour": 14, "side": 0, "last": 1, "first": 0, "displace_tenths": 20}, moved)
+    assert (kept < 0).sum() == 1
+    # z_fade tenths match mean_reversion's integer z; a tighter band fires no more often.
+    rng = np.random.default_rng(4)
+    stamps = pd.date_range("2021-01-01 01:00", periods=120, freq="1h", tz="UTC")
+    mid = 1.18 + np.cumsum(rng.normal(0, 0.0004, len(stamps)))
+    frame = pd.DataFrame({"close_time": stamps, "bid_c": mid, "bid_h": mid + 0.0003, "bid_l": mid - 0.0003})
+    assert (signal_directions("z_fade", {"lookback": 20, "z_tenths": 20}, frame) == signal_directions("mean_reversion", {"lookback": 20, "z": 2}, frame)).all()
+    loose = signal_directions("z_fade", {"lookback": 20, "z_tenths": 20}, frame) != 0
+    tight = signal_directions("z_fade", {"lookback": 20, "z_tenths": 25}, frame) != 0
+    assert tight.sum() <= loose.sum() and loose.any()
 
 
 def test_a_filter_lets_a_signal_through_and_has_no_direction_of_its_own():

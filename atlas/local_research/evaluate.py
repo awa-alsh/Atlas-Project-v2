@@ -31,7 +31,17 @@ from atlas.atlas_core.metrics import (
     trade_floor,
 )
 from atlas.atlas_core.policy import DISCOVERY_CONFIG, ENTRY_POLICY, EXECUTION_TIMEFRAME, cost_model_id
-from atlas.atlas_core.rewards import HOLD_MINUTES, RANGE_FIXED_PIPS, RANGE_MAX_PIPS, RANGE_MIN_PIPS, RANGE_PERIOD, RANGE_STOPS, REWARD_RISKS, STOP_PIPS, execution_template
+from atlas.atlas_core.rewards import (
+    ALLOWED_HOLD_MINUTES,
+    ALLOWED_RANGE_STOPS,
+    ALLOWED_REWARD_RISKS,
+    ALLOWED_STOP_PIPS,
+    RANGE_FIXED_PIPS,
+    RANGE_MAX_PIPS,
+    RANGE_MIN_PIPS,
+    RANGE_PERIOD,
+    execution_template,
+)
 from atlas.atlas_core.splits import DEFAULT_FOLDS
 from atlas.atlas_core.stops import StopCheck, verify_stops
 from atlas.atlas_core.timealign import ns
@@ -53,11 +63,12 @@ from atlas.local_research.dsl import (
 # Completed bars of the signal timeframe kept before the first test window so
 # that every indicator is warm on the first test bar.
 WARMUP_BARS = 3000
-# Days of execution tape kept after a test window: the longest hold of the
-# grid (ten days since V2.0.16; four before) plus two weekends and a holiday.
-# A candidate with a shorter hold has exited long before the tape ends either
-# way, so its result is the same under the longer tail.
-TAIL_DAYS = 16
+# Days of execution tape kept after a test window: the longest hold allowed
+# (fourteen days since V2.0.24; ten since V2.0.16; four before) plus a
+# weekend and a holiday. No order is decided in the tail, so a candidate with
+# a shorter hold has exited long before the tape ends either way, and its
+# result is the same under the longer tail.
+TAIL_DAYS = 20
 
 
 def slice_key(calendar: dict | None) -> str:
@@ -95,8 +106,8 @@ def make_candidate(
     """
     assert_simulated_instrument(instrument)
     range_stop = int(range_stop or 0)
-    if range_stop not in RANGE_STOPS:
-        raise SpecError(f"range stop {range_stop} is not one of {RANGE_STOPS}")
+    if range_stop not in ALLOWED_RANGE_STOPS:
+        raise SpecError(f"range stop {range_stop} is not one of {ALLOWED_RANGE_STOPS}")
     if range_stop:
         stop_pips = RANGE_FIXED_PIPS
     family = canonical_family(family)
@@ -106,11 +117,11 @@ def make_candidate(
     validate_params(family, params, calendar=calendar)
     if direction not in DIRECTION_MODES:
         raise SpecError(f"unknown direction mode {direction}")
-    if int(stop_pips) not in STOP_PIPS:
+    if int(stop_pips) not in ALLOWED_STOP_PIPS:
         raise SpecError(f"stop of {stop_pips} pips is outside the search grid")
-    if str(reward_risk) not in REWARD_RISKS:
+    if str(reward_risk) not in ALLOWED_REWARD_RISKS:
         raise SpecError(f"reward-to-risk {reward_risk} is outside the search grid")
-    if int(hold) not in HOLD_MINUTES:
+    if int(hold) not in ALLOWED_HOLD_MINUTES:
         raise SpecError(f"hold of {hold} minutes is outside the search grid")
     if int(hold) * 60 < GRANULARITY_TIMEDELTA[timeframe].total_seconds():
         raise SpecError("hold is shorter than one bar of the strategy timeframe")

@@ -35,6 +35,19 @@ HOLD_MINUTES = (30, 60, 120, 240, 480, 960, 1440, 2880, 5760, 7200, 14400)
 # Stops sized to the recent range (ATLAS_MASTER_SPEC.md V1.5.14). A range stop is this many tenths of the
 # average true range of the last RANGE_PERIOD completed bars of the strategy timeframe; 0 means a fixed stop.
 RANGE_STOPS = (0, 10, 15, 20, 30)
+
+# Direct barrier research (ATLAS_MASTER_SPEC.md V2.0.24): values a variant may also take, so that the stop, the
+# reward-to-risk and the hold can each be set on their own. The grids above stay what the search, the idea loop and
+# their samplers use; nothing above is changed, so every earlier variant keeps its id and its exit.
+# 10,080 and 20,160 minutes are one and two calendar weeks: exactly 5 and 10 trading days of market time.
+BARRIER_STOP_PIPS = (50, 75, 100, 150, 200)
+BARRIER_REWARD_RISKS = ("2.5", "4.0", "5.0")
+BARRIER_HOLD_MINUTES = (4320, 10080, 20160)
+BARRIER_RANGE_STOPS = (5,)
+ALLOWED_STOP_PIPS = tuple(sorted(set(STOP_PIPS) | set(BARRIER_STOP_PIPS)))
+ALLOWED_REWARD_RISKS = tuple(sorted(set(REWARD_RISKS) | set(BARRIER_REWARD_RISKS), key=float))
+ALLOWED_HOLD_MINUTES = tuple(sorted(set(HOLD_MINUTES) | set(BARRIER_HOLD_MINUTES)))
+ALLOWED_RANGE_STOPS = tuple(sorted(set(RANGE_STOPS) | set(BARRIER_RANGE_STOPS)))
 RANGE_PERIOD = 14
 RANGE_MIN_PIPS = 5
 RANGE_MAX_PIPS = 120

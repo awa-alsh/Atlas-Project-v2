@@ -73,18 +73,21 @@ def _accrue(entry_ns, until_ns, units, entry_price, direction, roll_ns, roll_mul
     # The same value as kernel._accrue: ceil(units * entry_price * rate * days * cost_num / (rate_den * cost_den))
     # for each rollover. A rate in millionths would overflow 64 bits in that product, so the notional is split
     # into whole multiples of the denominator and a remainder first. The result is identical, to the tick.
+    # `roll_ns` is in time order, so the rollovers in (entry, until] are one run of it, found by bisection.
+    if until_ns <= entry_ns:
+        return 0
     rates = roll_long if direction == 1 else roll_short
     denominator = rate_den * cost_den
     notional = units * entry_price
     whole = notional // denominator
     rest = notional - whole * denominator
     charge = 0
-    for i in range(len(roll_ns)):
-        instant = roll_ns[i]
-        if entry_ns < instant <= until_ns:
-            factor = rates[i] * roll_mult[i] * cost_num
-            if factor > 0:
-                charge += whole * factor + _ceil_div(rest * factor, denominator)
+    first = np.searchsorted(roll_ns, entry_ns, side="right")
+    last = np.searchsorted(roll_ns, until_ns, side="right")
+    for i in range(first, last):
+        factor = rates[i] * roll_mult[i] * cost_num
+        if factor > 0:
+            charge += whole * factor + _ceil_div(rest * factor, denominator)
     return charge
 
 

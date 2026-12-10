@@ -62,6 +62,14 @@ A test that encodes a rule the owner has changed is rewritten for the new rule, 
 - A number that looks too good is checked before it is reported. The first hourly models showed a correlation of +0.35 that was two bars (`docs/DECISIONS.md`, "A defect found in it").
 - The decision models of spec V2.0.20 (`atlas/research_engine/decisions.py`) were one test, written down before it was run. Do not run another version of it on its result: other hours, a margin over the cost, another refit schedule or another model family is one more try at the same question.
 
+## Direct barrier research
+
+`scripts\barrier_research.py --stage <name>` (spec V2.0.24 / V2.0.25, `atlas/research_engine/barriers.py`) judges signals as trades with independent stops, targets and holds, through the screen. It is run by hand, one stage at a time, and is not a background process. Stage `batch_a` is month-end displacement and H4 `|z|` fade only; do not start B/C without a new owner approval.
+
+- A stage is written into the module before it is run. Choosing the next stage from a stage's results is an `allocation` experiment, recorded with those results.
+- Every variant, its random baselines and its cost attribution are counted. Running the same stage again counts nothing new and does not change the definition.
+- Gross means the mid-price simulation with no cost. Do not report the cost split as the gross result.
+
 ## The quote logger
 
 `scripts\log_quote_spreads.py` (spec V2.0.21) may be running under `scripts\overnight_watchdog.ps1 -Mode quotes`, until four weeks after its first line.
